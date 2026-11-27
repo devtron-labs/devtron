@@ -21,6 +21,7 @@ import (
 
 	"github.com/devtron-labs/devtron/api/bean"
 	"github.com/devtron-labs/devtron/internal/sql/constants"
+	"go.uber.org/zap/zapcore"
 )
 
 type GitOpsConfigDto struct {
@@ -50,6 +51,19 @@ type GitOpsConfigDto struct {
 	UserEmailId    string `json:"-"`
 	Description    string `json:"-"`
 	UserId         int32  `json:"-"`
+}
+
+// MarshalLogObject decides what zap prints when this DTO is passed as a log field.
+// Only the fields below are printed, so the token, TLS data and host URL (which can
+// contain a password) never reach the logs. Never log a nil *GitOpsConfigDto; that panics.
+func (dto GitOpsConfigDto) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	enc.AddInt("id", dto.Id)
+	enc.AddString("provider", dto.Provider)
+	enc.AddBool("active", dto.Active)
+	enc.AddString("authMode", string(dto.AuthMode))
+	enc.AddBool("allowCustomRepository", dto.AllowCustomRepository)
+	enc.AddBool("enableTLSVerification", dto.EnableTLSVerification)
+	return nil
 }
 
 type AuthMode string
