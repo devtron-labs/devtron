@@ -18,6 +18,7 @@ package repository
 
 import (
 	"github.com/go-pg/pg"
+	"go.uber.org/zap/zapcore"
 )
 
 type DockerRegistryIpsConfig struct {
@@ -29,6 +30,17 @@ type DockerRegistryIpsConfig struct {
 	AppliedClusterIdsCsv  string                          `sql:"applied_cluster_ids_csv"` // -1 means all_cluster
 	IgnoredClusterIdsCsv  string                          `sql:"ignored_cluster_ids_csv"`
 	Active                bool                            `sql:"active,notnull"`
+}
+
+// MarshalLogObject decides what zap prints when this model is passed as a log field.
+// Only the fields below are printed, so the image-pull credential never reaches the logs.
+// Never log a nil *DockerRegistryIpsConfig; that panics.
+func (config DockerRegistryIpsConfig) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	enc.AddInt("id", config.Id)
+	enc.AddString("dockerArtifactStoreId", config.DockerArtifactStoreId)
+	enc.AddString("credentialType", string(config.CredentialType))
+	enc.AddBool("active", config.Active)
+	return nil
 }
 
 type DockerRegistryIpsCredentialType string

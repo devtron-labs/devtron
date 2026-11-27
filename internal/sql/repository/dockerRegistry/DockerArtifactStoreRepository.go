@@ -26,6 +26,7 @@ import (
 
 	"github.com/go-pg/pg"
 	"github.com/pkg/errors"
+	"go.uber.org/zap/zapcore"
 )
 
 const (
@@ -65,6 +66,18 @@ type DockerArtifactStore struct {
 	IpsConfig              *DockerRegistryIpsConfig
 	OCIRegistryConfig      []*OCIRegistryConfig
 	sql.AuditLog
+}
+
+// MarshalLogObject decides what zap prints when this model is passed as a log field.
+// Only the fields below are printed, so the password, AWS keys, certificate and
+// registry URL never reach the logs. Never log a nil *DockerArtifactStore; that panics.
+func (store DockerArtifactStore) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	enc.AddString("id", store.Id)
+	enc.AddString("registryType", string(store.RegistryType))
+	enc.AddBool("isOCICompliantRegistry", store.IsOCICompliantRegistry)
+	enc.AddBool("isDefault", store.IsDefault)
+	enc.AddBool("active", store.Active)
+	return nil
 }
 
 type ChartDeploymentCount struct {
