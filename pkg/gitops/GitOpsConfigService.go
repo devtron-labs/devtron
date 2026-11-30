@@ -34,6 +34,8 @@ import (
 	"github.com/devtron-labs/devtron/api/bean"
 	apiBean "github.com/devtron-labs/devtron/api/bean/gitOps"
 	"github.com/devtron-labs/devtron/client/argocdServer"
+	"github.com/devtron-labs/devtron/pkg/attributes"
+	attributesBean "github.com/devtron-labs/devtron/pkg/attributes/bean"
 	"github.com/devtron-labs/devtron/client/argocdServer/certificate"
 	config2 "github.com/devtron-labs/devtron/client/argocdServer/config"
 	"github.com/devtron-labs/devtron/client/argocdServer/connection"
@@ -91,6 +93,7 @@ type GitOpsConfigServiceImpl struct {
 	clusterReadService       read.ClusterReadService
 	moduleReadService        moduleRead.ModuleReadService
 	gitCredentialService     git.GitCredentialService
+	attributesService        attributes.AttributesService
 }
 
 func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
@@ -108,8 +111,9 @@ func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
 	argoClientWrapperService argocdServer.ArgoClientWrapperService,
 	clusterReadService read.ClusterReadService,
 	moduleReadService moduleRead.ModuleReadService,
-	gitCredentialService git.GitCredentialService) *GitOpsConfigServiceImpl {
-	return &GitOpsConfigServiceImpl{
+	gitCredentialService git.GitCredentialService,
+	attributesService attributes.AttributesService) *GitOpsConfigServiceImpl {
+	impl := &GitOpsConfigServiceImpl{
 		logger:                   Logger,
 		gitOpsRepository:         gitOpsRepository,
 		K8sUtil:                  K8sUtil,
@@ -127,7 +131,12 @@ func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
 		clusterReadService:       clusterReadService,
 		moduleReadService:        moduleReadService,
 		gitCredentialService:     gitCredentialService,
+		attributesService:        attributesService,
 	}
+	if argoModule, err := moduleReadService.GetModuleInfoByName(moduleBean.ModuleNameArgoCd); err == nil && argoModule.IsInstalled() {
+		go impl.migrateLegacyRepoCreds()
+	}
+	return impl
 }
 
 func (impl *GitOpsConfigServiceImpl) ValidateAndCreateGitOpsConfig(config *apiBean.GitOpsConfigDto) (apiBean.DetailedErrorGitOpsConfigResponse, error) {
@@ -316,6 +325,74 @@ func (impl *GitOpsConfigServiceImpl) registerRepoCredsForGitOpsConfig(ctx contex
 		return err
 	}
 	return nil
+}
+
+// migrateLegacyRepoCreds is a best-effort backfill gated by UseRepoCredsForNonTLSGitOps, run at
+// most once per install (tracked via the attributes table, not re-run on every startup).
+// registerRepoCredsForGitOpsConfig only ever runs on an explicit save, so a currently-configured,
+// non-TLS provider that hasn't been resaved since this flag was enabled never gets a repo-creds
+// Secret on its own. This backfills it.
+//
+// Unlike the enterprise version of this migration, this does NOT also parse argocd-cm's
+// repository.credentials for orphaned/historical entries. OSS's devtron-gitops-secret has only
+// one fixed username/password pair (no per-config-id numbering) — every entry in that ConfigMap
+// list, however many hosts have been configured over time, points at the same two keys, whose
+// current value is whatever the most recent save overwrote them with. An old entry's credential
+// cannot be recovered; migrating it would silently attach the wrong (current) credential to the
+// wrong (old) host. So only the current-config backfill is safe to run here.
+func (impl *GitOpsConfigServiceImpl) migrateLegacyRepoCreds() {
+	if !impl.aCDAuthConfig.UseRepoCredsForNonTLSGitOps {
+		return
+	}
+	done, err := impl.attributesService.GetByKey(attributesBean.REPO_CREDS_MIGRATION_DONE)
+	if err != nil {
+		impl.logger.Errorw("error checking repo-creds migration marker, skipping this run", "err", err)
+		return
+	}
+	if done != nil && done.Active {
+		return
+	}
+	impl.backfillCurrentGitOpsConfigs(context.Background())
+	if _, err := impl.attributesService.AddAttributes(&attributesBean.AttributesDto{
+		Key:    attributesBean.REPO_CREDS_MIGRATION_DONE,
+		Value:  "true",
+		Active: true,
+		UserId: 1,
+	}); err != nil {
+		impl.logger.Errorw("error recording repo-creds migration as done; will retry on next startup", "err", err)
+	}
+}
+
+// backfillCurrentGitOpsConfigs re-registers every current, non-TLS gitops_config row as a
+// repo-creds Secret. TLS-enabled rows already go through CreateRepoCreds unconditionally on
+// every save, so they're skipped here. Uses GetGitOpsConfigById (not GetAllGitOpsConfig) per
+// row — the list variant deliberately blanks Token for the API response; the single-item
+// variant populates it from the DB model, which registerRepoCredsForGitOpsConfig needs.
+func (impl *GitOpsConfigServiceImpl) backfillCurrentGitOpsConfigs(ctx context.Context) {
+	configs, err := impl.GetAllGitOpsConfig()
+	if err != nil {
+		impl.logger.Errorw("error in fetching gitops configs for repo-creds backfill", "err", err)
+		return
+	}
+	var succeeded, failed int
+	for _, cfg := range configs {
+		if cfg.EnableTLSVerification {
+			continue
+		}
+		fullCfg, err := impl.GetGitOpsConfigById(cfg.Id)
+		if err != nil {
+			impl.logger.Errorw("error fetching gitops config for repo-creds backfill", "id", cfg.Id, "err", err)
+			failed++
+			continue
+		}
+		if err := impl.registerRepoCredsForGitOpsConfig(ctx, fullCfg); err != nil {
+			impl.logger.Errorw("error backfilling repo-creds for gitops config", "id", cfg.Id, "err", err)
+			failed++
+			continue
+		}
+		succeeded++
+	}
+	impl.logger.Infow("repo-creds backfill for current gitops configs complete", "succeeded", succeeded, "failed", failed)
 }
 
 // registerGitOpsClientConfigLegacyConfigMap is the pre-v3 non-TLS credential template path:
