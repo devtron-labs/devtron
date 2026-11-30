@@ -1,5 +1,6 @@
 ## Enhancements
 ## Bugs
+- fix: route non-TLS GitOps credential template through ArgoCD repo-creds API instead of deprecated argocd-cm (ArgoCD v3 compat) (#7070)
 - fix: load logs page for failed CI builds from slack notification (#7094)
 - fix: attribute key validation in attributes api - oss (#7093)
 - fix: container repo deletion protection for scoped variables (#7078)
