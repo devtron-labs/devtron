@@ -203,5 +203,4 @@ VALUES
  'SonarqubeVulnerabilities', 'STRING', 'Total number of SonarQube vulnerabilities in the source code', 't', 'f', null, null, 'OUTPUT', 'NEW', null, 1, null, null, 'f', 'now()', 1, 'now()', 1);
 
 INSERT INTO "plugin_step_variable" ("id", "plugin_step_id", "name", "format", "description", "is_exposed", "allow_empty_value", "value", "variable_type", "value_type", "variable_step_index", "reference_variable_name", "deleted", "created_on", "created_by", "updated_on", "updated_by")
-VALUES (nextval('id_seq_plugin_step_variable'), (SELECT ps.id FROM plugin_metadata p INNER JOIN plugin_step ps ON ps.plugin_id = p.id WHERE p.plugin_version = '1.2.0' AND p.name = 'Sonarqube v1.1.0' AND p.deleted = false AND ps."index" = 1 AND ps.deleted = false),
-        'GIT_MATERIAL_REQUEST', 'STRING', 'git material data', false, true, 3, 'INPUT', 'GLOBAL', 1, 'GIT_MATERIAL_REQUEST', 'f', 'now()', 1, 'now()', 1);
+VALUES (nextval('id_seq_plugin_step_variable'), (SELECT ps.id FROM plugin_metadata p INNER JOIN plugin_step ps ON ps.plugin_id = p.id WHERE p.plugin_version = '1.2.0' AND p.name = 'Sonarqube v1.1.0' AND p.deleted = false AND ps."index" = 1 AND ps.deleted = false), 'GIT_MATERIAL_REQUEST', 'STRING', 'git material data', false, true, 3, 'INPUT', 'GLOBAL', 1, 'GIT_MATERIAL_REQUEST', 'f', 'now()', 1, 'now()', 1);
