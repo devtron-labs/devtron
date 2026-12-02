@@ -1,5 +1,6 @@
 ## Enhancements
 ## Bugs
+- fix: GetClientIP discards real IP on multi-hop X-Forwarded-For and leaves a port on the RemoteAddr fallback (#7101)
 - fix: system executor fails trigger on cm/secret create errors and reads active job conditions (#7100)
 - fix: resolve {sha} in custom image tag to the tag commit for webhook tag builds (#7092) (#7099)
 - fix: skip NoRows error logs for Argo CD status updates of unmanaged apps (#7095) (#7098)
