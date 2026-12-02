@@ -1,5 +1,6 @@
 ## Enhancements
 ## Bugs
+- fix: resolve {sha} in custom image tag to the tag commit for webhook tag builds (#7092) (#7099)
 - fix: skip NoRows error logs for Argo CD status updates of unmanaged apps (#7095) (#7098)
 - fix: route non-TLS GitOps credential template through ArgoCD repo-creds API instead of deprecated argocd-cm (ArgoCD v3 compat) (#7070)
 - fix: load logs page for failed CI builds from slack notification (#7094)
