@@ -27,6 +27,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 )
 
 type ChartProviderConfig struct {
@@ -60,8 +61,9 @@ func manualAppSyncJobByteArr(cfg *serverEnvConfig.ServerEnvConfig, chartProvider
 			{Name: "APP_SYNC_SHUTDOWN_WAIT_DURATION", Value: strconv.Itoa(cfg.AppSyncJobShutDownWaitDuration)},
 		},
 	}
-	if err = unmarshalStrict(cfg.AppSyncJobResourcesObj, &container.Resources, "APP_SYNC_JOB_RESOURCES_OBJ"); err != nil {
-		return nil, err
+	// lenient YAML, as before this Job was typed: existing values like {limits: {cpu: 500m}} must keep working
+	if err = yaml.Unmarshal([]byte(cfg.AppSyncJobResourcesObj), &container.Resources); err != nil {
+		return nil, fmt.Errorf("invalid APP_SYNC_JOB_RESOURCES_OBJ: %w", err)
 	}
 	var volumes []corev1.Volume
 	if err = unmarshalStrict(cfg.AppSyncJobVolumes, &volumes, "APP_SYNC_JOB_VOLUMES"); err != nil {

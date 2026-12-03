@@ -82,6 +82,15 @@ func TestManualAppSyncJobByteArr(t *testing.T) {
 		t.Fatalf("mount not added: %v", m)
 	}
 
+	// YAML-style resources (accepted by the old template) still parse
+	job, err = build(&serverEnvConfig.ServerEnvConfig{AppSyncJobResourcesObj: `{limits: {cpu: 500m, memory: 1Gi}}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := job.Spec.Template.Spec.Containers[0].Resources.Limits; l.Cpu().String() != "500m" || l.Memory().String() != "1Gi" {
+		t.Fatalf("yaml resources not parsed: %v", l)
+	}
+
 	// invalid config is rejected (caller returns before deleting the existing Job)
 	for name, cfg := range map[string]*serverEnvConfig.ServerEnvConfig{
 		"unmatched mount": {AppSyncJobVolumeMounts: `[{"name":"nope","mountPath":"/x"}]`},
