@@ -29,12 +29,16 @@ const (
 	ENFORCE_DEPLOYMENT_TYPE_CONFIG string = "enforceDeploymentTypeConfig"
 	PRIORITY_DEPLOYMENT_CONDITION  string = "priorityDeploymentCondition"
 	UserPreferencesResourcesKey           = "resources"
+	// REPO_CREDS_MIGRATION_DONE marks that the one-time migration of legacy argocd-cm/
+	// devtron-gitops-secret repo credentials into ArgoCD-native repo-creds Secrets has run.
+	REPO_CREDS_MIGRATION_DONE string = "repo_creds_migration_done"
 )
 
 // InternalOnlyKeys are the internal attribute keys - cannot be read or written via API
 var InternalOnlyKeys = map[string]bool{
-	API_SECRET_KEY: true,
-	ENCRYPTION_KEY: true,
+	API_SECRET_KEY:            true,
+	ENCRYPTION_KEY:            true,
+	REPO_CREDS_MIGRATION_DONE: true,
 }
 
 // IsInternalOnlyKey checks if the given key is an internal-only attribute key
