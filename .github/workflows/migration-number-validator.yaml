@@ -9,6 +9,10 @@ on:
       - opened
       - synchronize
       - reopened
+      # Retargeting a PR fires `edited`. Without it a PR moved onto
+      # develop/main would never run this required check, and one moved
+      # between them would keep a verdict from the wrong baseline.
+      - edited
     branches:
       - 'main'
       - 'develop'

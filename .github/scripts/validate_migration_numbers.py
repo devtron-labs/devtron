@@ -43,10 +43,11 @@ LEGACY_RE = re.compile(
     r"^(?P<number>[0-9]{1,3})_(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)"
     r"\.(?P<direction>up|down)\.sql$"
 )
-# Any other digit-prefixed name, e.g. the handful of transitional
-# SSSSHH_PPP_<description> files that exist only in devtron-enterprise
-# (028901_019_devtron_ci_trigger_v1_1). They are superseded by their 8-digit
-# equivalents, so they are ignored when building the baseline.
+# Any other digit-prefixed name. Still rejected when newly added.
+TRANSITIONAL_RE = re.compile(
+    r"^(?P<seq>[0-9]{4})(?P<hotfix>[0-9]{2})_(?P<packet>[0-9]{3})_"
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\.(?P<direction>up|down)\.sql$"
+)
 NUMERIC_PREFIX_RE = re.compile(r"^[0-9]+_")
 
 
@@ -56,6 +57,19 @@ def git(*args: str) -> str:
         sys.stderr.write("git %s failed: %s\n" % (" ".join(args), proc.stderr.strip()))
         raise SystemExit(2)
     return proc.stdout
+
+
+def git_paths(*args: str) -> list:
+    """Run a git command with -z and split on NUL.
+
+    git quotes and backslash-escapes paths containing non-ASCII or control
+    characters when core.quotePath is on (the default), so newline-delimited
+    output cannot be matched against a file name pattern. -z turns that off
+    and makes the separator unambiguous.
+    """
+    # -z must sit with the other options, before any `--` pathspec separator.
+    out = git(args[0], "-z", *args[1:])
+    return [p for p in out.split("\0") if p]
 
 
 def split_number(number: str):
@@ -98,6 +112,13 @@ class Baseline:
             self.regular_max_packet = packet
             self.regular_max_packet_file = filename
 
+    def add_transitional(self, seq: int, hotfix: int, filename: str) -> None:
+        """Pre-XXXPPPHH enterprise files contribute sequence and hotfix only."""
+        filename = self.stem(filename)
+        self.hotfixes[seq].add(hotfix)
+        if seq > self.max_seq:
+            self.max_seq, self.max_seq_file = seq, filename
+
     def add_legacy(self, number: int, filename: str) -> None:
         """Pre-XXXPPPHH files only contribute their sequence number."""
         filename = self.stem(filename)
@@ -113,6 +134,15 @@ def build_baseline(paths: list[str]) -> Baseline:
         match = MIGRATION_RE.match(filename)
         if match:
             baseline.add(match.group("number"), filename)
+            continue
+        transitional = TRANSITIONAL_RE.match(filename)
+        if transitional:
+            # Only devtron-enterprise has these (028901_019_<desc>). They carry
+            # real sequence and hotfix history, so they must be part of the
+            # baseline even though the format itself is no longer accepted.
+            baseline.add_transitional(int(transitional.group("seq")),
+                                      int(transitional.group("hotfix")),
+                                      filename)
             continue
         legacy = LEGACY_RE.match(filename)
         if legacy:
@@ -331,13 +361,12 @@ def main() -> int:
                              "back-merge: their ordering is not re-checked.")
     args = parser.parse_args()
 
-    base_tree = git("ls-tree", "-r", "--name-only", args.base_ref, "--", args.dir)
-    baseline = build_baseline([p for p in base_tree.splitlines() if p])
+    baseline = build_baseline(
+        git_paths("ls-tree", "-r", "--name-only", args.base_ref, "--", args.dir))
 
     merge_base = git("merge-base", args.base_ref, args.head_ref).strip()
-    diff = git("diff", "--name-only", "--diff-filter=A",
-               merge_base, args.head_ref, "--", args.dir)
-    added = [p for p in diff.splitlines() if p]
+    added = git_paths("diff", "--name-only", "--diff-filter=A",
+                      merge_base, args.head_ref, "--", args.dir)
 
     if not added:
         print("No new migration files added under %s/ -- nothing to validate." % args.dir)
@@ -348,8 +377,8 @@ def main() -> int:
 
     exempt = set()
     for ref in args.exempt_ref:
-        for path in git("ls-tree", "-r", "--name-only", ref, "--",
-                        args.dir).splitlines():
+        for path in git_paths("ls-tree", "-r", "--name-only", ref, "--",
+                              args.dir):
             name = os.path.basename(path)
             if MIGRATION_RE.match(name):
                 exempt.add(Baseline.stem(name))
