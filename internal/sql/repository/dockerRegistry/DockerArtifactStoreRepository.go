@@ -70,14 +70,27 @@ type DockerArtifactStore struct {
 
 // MarshalLogObject decides what zap prints when this model is passed as a log field.
 // Only the fields below are printed, so the password, AWS keys, certificate and
-// registry URL never reach the logs. Never log a nil *DockerArtifactStore; that panics.
-func (store DockerArtifactStore) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+// registry URL never reach the logs. A nil *DockerArtifactStore prints as {}.
+// This does not cover the model inside another struct that is logged, such as
+// CiTemplate.DockerRegistry: zap prints that struct's fields in full, so log its IDs instead.
+func (store *DockerArtifactStore) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if store == nil {
+		return nil
+	}
 	enc.AddString("id", store.Id)
 	enc.AddString("registryType", string(store.RegistryType))
 	enc.AddBool("isOCICompliantRegistry", store.IsOCICompliantRegistry)
 	enc.AddBool("isDefault", store.IsDefault)
 	enc.AddBool("active", store.Active)
 	return nil
+}
+
+// String prints the same fields, so a plain DockerArtifactStore value is also safe
+// to log or to print with fmt (%v, %+v).
+func (store DockerArtifactStore) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = store.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
 }
 
 type ChartDeploymentCount struct {
