@@ -17,6 +17,7 @@
 package gitOps
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/devtron-labs/devtron/api/bean"
@@ -55,8 +56,13 @@ type GitOpsConfigDto struct {
 
 // MarshalLogObject decides what zap prints when this DTO is passed as a log field.
 // Only the fields below are printed, so the token, TLS data and host URL (which can
-// contain a password) never reach the logs. Never log a nil *GitOpsConfigDto; that panics.
-func (dto GitOpsConfigDto) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+// contain a password) never reach the logs. A nil *GitOpsConfigDto prints as {}.
+// This does not cover the DTO inside another struct that is logged: zap prints that
+// struct's fields in full, so log its IDs instead.
+func (dto *GitOpsConfigDto) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if dto == nil {
+		return nil
+	}
 	enc.AddInt("id", dto.Id)
 	enc.AddString("provider", dto.Provider)
 	enc.AddBool("active", dto.Active)
@@ -64,6 +70,14 @@ func (dto GitOpsConfigDto) MarshalLogObject(enc zapcore.ObjectEncoder) error {
 	enc.AddBool("allowCustomRepository", dto.AllowCustomRepository)
 	enc.AddBool("enableTLSVerification", dto.EnableTLSVerification)
 	return nil
+}
+
+// String prints the same fields, so a plain GitOpsConfigDto value is also safe to log
+// or to print with fmt (%v, %+v).
+func (dto GitOpsConfigDto) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = dto.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
 }
 
 type AuthMode string

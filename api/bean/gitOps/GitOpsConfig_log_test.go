@@ -26,7 +26,8 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// Handlers log the DTO as a value and services log it as a pointer; neither may leak credentials.
+// Handlers log the DTO as a value, services as a pointer, and an error path may log a nil
+// pointer. None of them may leak credentials or panic.
 func TestGitOpsConfigDtoLogOmitsSecrets(t *testing.T) {
 	dto := GitOpsConfigDto{
 		Provider:  "GITLAB",
@@ -36,19 +37,30 @@ func TestGitOpsConfigDtoLogOmitsSecrets(t *testing.T) {
 	}
 	secrets := []string{"test-token", "test-host-password", "test-ca-data", "test-tls-cert", "test-tls-key"}
 
-	for _, payload := range []interface{}{dto, &dto} {
-		var out bytes.Buffer
-		core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&out), zapcore.DebugLevel)
-		zap.New(core).Sugar().Infow("request payload", "payload", payload)
-		line := out.String()
+	tests := []struct {
+		name    string
+		payload interface{}
+		want    string // a safe field that must still be logged
+	}{
+		{"value", dto, "GITLAB"},
+		{"pointer", &dto, "GITLAB"},
+		{"nil pointer", (*GitOpsConfigDto)(nil), `"payload":{}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&out), zapcore.DebugLevel)
+			zap.New(core).Sugar().Infow("request payload", "payload", tt.payload)
+			line := out.String()
 
-		for _, secret := range secrets {
-			if strings.Contains(line, secret) {
-				t.Errorf("%T: log line contains %q: %s", payload, secret, line)
+			for _, secret := range secrets {
+				if strings.Contains(line, secret) {
+					t.Errorf("log line contains %q: %s", secret, line)
+				}
 			}
-		}
-		if !strings.Contains(line, `"provider":"GITLAB"`) {
-			t.Errorf("%T: log line is missing the safe fields: %s", payload, line)
-		}
+			if !strings.Contains(line, tt.want) {
+				t.Errorf("log line is missing %q: %s", tt.want, line)
+			}
+		})
 	}
 }
