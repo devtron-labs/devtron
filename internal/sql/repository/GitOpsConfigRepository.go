@@ -17,12 +17,15 @@
 package repository
 
 import (
+	"fmt"
+
 	"github.com/devtron-labs/common-lib/securestore"
 	"github.com/devtron-labs/devtron/internal/sql/constants"
 	"github.com/devtron-labs/devtron/pkg/sql"
 	globalUtil "github.com/devtron-labs/devtron/util"
 	"github.com/go-pg/pg"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 type GitOpsConfigRepository interface {
@@ -65,6 +68,32 @@ type GitOpsConfig struct {
 	CaCert                string                      `sql:"ca_cert"`
 	AuthMode              constants.AuthMode          `sql:"auth_mode"`
 	sql.AuditLog
+}
+
+// MarshalLogObject decides what zap prints when this model is passed as a log field.
+// Only the fields below are printed, so the token, TLS data and host URL never reach
+// the logs. A nil *GitOpsConfig prints as {}.
+// This does not cover the model inside another struct that is logged: zap prints that
+// struct's fields in full, so log its IDs instead.
+func (model *GitOpsConfig) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if model == nil {
+		return nil
+	}
+	enc.AddInt("id", model.Id)
+	enc.AddString("provider", model.Provider)
+	enc.AddBool("active", model.Active)
+	enc.AddString("authMode", string(model.AuthMode))
+	enc.AddBool("allowCustomRepository", model.AllowCustomRepository)
+	enc.AddBool("enableTLSVerification", model.EnableTLSVerification)
+	return nil
+}
+
+// String prints the same fields, so a plain GitOpsConfig value is also safe to log
+// or to print with fmt (%v, %+v).
+func (model GitOpsConfig) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = model.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
 }
 
 func NewGitOpsConfigRepositoryImpl(logger *zap.SugaredLogger, dbConnection *pg.DB, variables *globalUtil.EnvironmentVariables) *GitOpsConfigRepositoryImpl {
