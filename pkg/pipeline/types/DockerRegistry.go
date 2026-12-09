@@ -17,7 +17,10 @@
 package types
 
 import (
+	"fmt"
+
 	"github.com/devtron-labs/devtron/internal/sql/repository/dockerRegistry"
+	"go.uber.org/zap/zapcore"
 )
 
 type DockerArtifactStoreBean struct {
@@ -50,6 +53,56 @@ type DockerRegistryIpsConfigBean struct {
 	AppliedClusterIdsCsv string                                     `json:"appliedClusterIdsCsv,omitempty"`
 	IgnoredClusterIdsCsv string                                     `json:"ignoredClusterIdsCsv,omitempty"`
 	Active               bool                                       `json:"active,omitempty"`
+}
+
+// MarshalLogObject decides what zap prints when this registry is passed as a log field.
+// Only the fields below are printed, so the password, AWS keys, certificate and
+// registry URL (which can contain a password) never reach the logs.
+// A nil *DockerArtifactStoreBean prints as {}.
+// This does not cover the registry inside another struct that is logged: zap prints that
+// struct's fields in full, so log its IDs instead.
+func (bean *DockerArtifactStoreBean) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if bean == nil {
+		return nil
+	}
+	enc.AddString("id", bean.Id)
+	enc.AddString("registryType", string(bean.RegistryType))
+	enc.AddBool("isOCICompliantRegistry", bean.IsOCICompliantRegistry)
+	enc.AddBool("isPublic", bean.IsPublic)
+	enc.AddBool("isDefault", bean.IsDefault)
+	enc.AddBool("active", bean.Active)
+	return nil
+}
+
+// String prints the same fields, so a plain DockerArtifactStoreBean value is also safe
+// to log or to print with fmt (%v, %+v).
+func (bean DockerArtifactStoreBean) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = bean.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
+}
+
+// MarshalLogObject decides what zap prints when this config is passed as a log field.
+// Only the fields below are printed, so the image-pull credential never reaches the logs.
+// A nil *DockerRegistryIpsConfigBean prints as {}.
+// This does not cover the config inside another struct that is logged: zap prints that
+// struct's fields in full, so log its IDs instead.
+func (bean *DockerRegistryIpsConfigBean) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if bean == nil {
+		return nil
+	}
+	enc.AddInt("id", bean.Id)
+	enc.AddString("credentialType", string(bean.CredentialType))
+	enc.AddBool("active", bean.Active)
+	return nil
+}
+
+// String prints the same fields, so a plain DockerRegistryIpsConfigBean value is also
+// safe to log or to print with fmt (%v, %+v).
+func (bean DockerRegistryIpsConfigBean) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = bean.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
 }
 
 type DisabledFields string
