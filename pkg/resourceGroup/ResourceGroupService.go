@@ -18,13 +18,17 @@ package resourceGroup
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/devtron-labs/devtron/pkg/devtronResource/read"
 	"strings"
 	"time"
 
+	"github.com/devtron-labs/devtron/internal/sql/repository"
 	appStatusRepo "github.com/devtron-labs/devtron/internal/sql/repository/appStatus"
+	"github.com/devtron-labs/devtron/internal/sql/repository/helper"
 	"github.com/devtron-labs/devtron/internal/sql/repository/resourceGroup"
 	"github.com/devtron-labs/devtron/internal/util"
+	"github.com/devtron-labs/devtron/pkg/app"
 	"github.com/devtron-labs/devtron/pkg/auth/authorisation/casbin"
 	"github.com/devtron-labs/devtron/pkg/devtronResource/bean"
 	"github.com/devtron-labs/devtron/pkg/sql"
@@ -54,12 +58,13 @@ type ResourceGroupServiceImpl struct {
 	enforcerUtil                        rbac.EnforcerUtil
 	devtronResourceSearchableKeyService read.DevtronResourceSearchableKeyService
 	appStatusRepository                 appStatusRepo.AppStatusRepository
+	appListingRepository                repository.AppListingRepository
 }
 
 func NewResourceGroupServiceImpl(logger *zap.SugaredLogger, resourceGroupRepository resourceGroup.ResourceGroupRepository,
 	resourceGroupMappingRepository resourceGroup.ResourceGroupMappingRepository, enforcerUtil rbac.EnforcerUtil,
 	devtronResourceSearchableKeyService read.DevtronResourceSearchableKeyService,
-	appStatusRepository appStatusRepo.AppStatusRepository) *ResourceGroupServiceImpl {
+	appStatusRepository appStatusRepo.AppStatusRepository, appListingRepository repository.AppListingRepository) *ResourceGroupServiceImpl {
 	return &ResourceGroupServiceImpl{
 		logger:                              logger,
 		resourceGroupRepository:             resourceGroupRepository,
@@ -67,6 +72,7 @@ func NewResourceGroupServiceImpl(logger *zap.SugaredLogger, resourceGroupReposit
 		enforcerUtil:                        enforcerUtil,
 		devtronResourceSearchableKeyService: devtronResourceSearchableKeyService,
 		appStatusRepository:                 appStatusRepository,
+		appListingRepository:                appListingRepository,
 	}
 }
 
@@ -128,12 +134,36 @@ type ResourceGroupDto struct {
 	UserId           int32                                                                 `json:"-"`
 	CheckAuthBatch   func(token string, appObject []string, action string) map[string]bool `json:"-"`
 
+	// FilterCriteria, when set, makes this a dynamic (filter-based) group: membership is
+	// resolved live from these criteria instead of ResourceIds/AppIds, and no
+	// resource_group_mapping rows are materialized. Only supported for GroupType == APP_GROUP.
+	FilterCriteria *FilterCriteria `json:"filterCriteria,omitempty"`
+
 	//for backward compatibility
 	AppIds        []int `json:"appIds,omitempty"`
 	EnvironmentId int   `json:"environmentId,omitempty"`
 }
 
+// FilterCriteria is the persisted definition of a dynamic app-group: the same three filters
+// (app status/project/tags) Application Groups' Overview tab uses, reused as-is so membership
+// semantics never drift between "view filtered" and "save this filter as a group".
+type FilterCriteria struct {
+	AppStatuses []string           `json:"appStatuses,omitempty"`
+	Teams       []int              `json:"teams,omitempty"`
+	TagFilters  []helper.TagFilter `json:"tagFilters,omitempty" validate:"omitempty,dive"`
+}
+
 func (impl *ResourceGroupServiceImpl) CreateResourceGroup(request *ResourceGroupDto, token string) (*ResourceGroupDto, error) {
+
+	if request.FilterCriteria != nil {
+		if request.GroupType != APP_GROUP {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: 400, UserMessage: "filter-based groups are only supported for app-group"}
+		}
+		if err := app.ValidateTagFilters(request.FilterCriteria.TagFilters); err != nil {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: 400, UserMessage: err.Error()}
+		}
+		request.FilterCriteria.TagFilters = app.NormalizeTagFilters(request.FilterCriteria.TagFilters)
+	}
 
 	resourceKeyToId := impl.devtronResourceSearchableKeyService.GetAllSearchableKeyNameIdMap()
 	err := impl.checkAuthForResourceGroup(request, casbin.ActionCreate, token)
@@ -169,6 +199,14 @@ func (impl *ResourceGroupServiceImpl) CreateResourceGroup(request *ResourceGroup
 		Active:      true,
 		AuditLog:    sql.AuditLog{CreatedOn: time.Now(), CreatedBy: request.UserId, UpdatedBy: request.UserId, UpdatedOn: time.Now()},
 	}
+	if request.FilterCriteria != nil {
+		criteriaJson, err := json.Marshal(request.FilterCriteria)
+		if err != nil {
+			impl.logger.Errorw("error in marshalling filter criteria", "error", err)
+			return nil, err
+		}
+		model.FilterCriteria = string(criteriaJson)
+	}
 
 	_, err = impl.resourceGroupRepository.Save(model, tx)
 	if err != nil {
@@ -176,17 +214,21 @@ func (impl *ResourceGroupServiceImpl) CreateResourceGroup(request *ResourceGroup
 		return nil, err
 	}
 
-	for _, resourceId := range request.ResourceIds {
-		mapping := &resourceGroup.ResourceGroupMapping{
-			ResourceGroupId: model.Id,
-			ResourceId:      resourceId,
-			ResourceKey:     request.GroupType.getMappedResourceKey(resourceKeyToId), //resourceKeyToId[mappedResource.ResourceKey],
-			AuditLog:        sql.AuditLog{CreatedOn: time.Now(), CreatedBy: request.UserId, UpdatedBy: request.UserId, UpdatedOn: time.Now()},
-		}
-		_, err = impl.resourceGroupMappingRepository.Save(mapping, tx)
-		if err != nil {
-			impl.logger.Errorw("error in creating resource group", "error", err)
-			return nil, err
+	// Dynamic (filter-based) groups materialize no resource_group_mapping rows -- membership is
+	// always resolved live, from FilterCriteria.
+	if request.FilterCriteria == nil {
+		for _, resourceId := range request.ResourceIds {
+			mapping := &resourceGroup.ResourceGroupMapping{
+				ResourceGroupId: model.Id,
+				ResourceId:      resourceId,
+				ResourceKey:     request.GroupType.getMappedResourceKey(resourceKeyToId), //resourceKeyToId[mappedResource.ResourceKey],
+				AuditLog:        sql.AuditLog{CreatedOn: time.Now(), CreatedBy: request.UserId, UpdatedBy: request.UserId, UpdatedOn: time.Now()},
+			}
+			_, err = impl.resourceGroupMappingRepository.Save(mapping, tx)
+			if err != nil {
+				impl.logger.Errorw("error in creating resource group", "error", err)
+				return nil, err
+			}
 		}
 	}
 
@@ -201,9 +243,21 @@ func (impl *ResourceGroupServiceImpl) CreateResourceGroup(request *ResourceGroup
 
 func (impl *ResourceGroupServiceImpl) UpdateResourceGroup(request *ResourceGroupDto, token string) (*ResourceGroupDto, error) {
 
+	if request.FilterCriteria != nil {
+		if request.GroupType != APP_GROUP {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: 400, UserMessage: "filter-based groups are only supported for app-group"}
+		}
+		if err := app.ValidateTagFilters(request.FilterCriteria.TagFilters); err != nil {
+			return nil, &util.ApiError{Code: "400", HttpStatusCode: 400, UserMessage: err.Error()}
+		}
+		request.FilterCriteria.TagFilters = app.NormalizeTagFilters(request.FilterCriteria.TagFilters)
+	}
+
 	resourceKeyToId := impl.devtronResourceSearchableKeyService.GetAllSearchableKeyNameIdMap()
 
-	// fetching existing resourceIds in resource group
+	// fetching existing resourceIds in resource group -- only meaningful for a static group;
+	// for a dynamic (FilterCriteria) group these mapping rows, if any (e.g. left over from
+	// before it was converted to dynamic), are deleted below rather than diffed against.
 	mappings, err := impl.resourceGroupMappingRepository.FindByResourceGroupId(request.Id)
 	if err != nil && err != pg.ErrNoRows {
 		impl.logger.Errorw("error in getting group mappings", "error", err, "id", request.Id)
@@ -233,51 +287,75 @@ func (impl *ResourceGroupServiceImpl) UpdateResourceGroup(request *ResourceGroup
 		existingModel.Active = true
 		existingModel.UpdatedOn = time.Now()
 		existingModel.UpdatedBy = request.UserId
+		if request.FilterCriteria != nil {
+			criteriaJson, err := json.Marshal(request.FilterCriteria)
+			if err != nil {
+				impl.logger.Errorw("error in marshalling filter criteria", "error", err)
+				return nil, err
+			}
+			existingModel.FilterCriteria = string(criteriaJson)
+		} else {
+			// Switching back to (or staying) a static group: clear any previously-saved criteria.
+			existingModel.FilterCriteria = ""
+		}
 		err = impl.resourceGroupRepository.Update(existingModel, tx)
 		if err != nil {
 			impl.logger.Errorw("error in updating app group", "error", err)
 			return nil, err
 		}
 	}
-	requestedResourceIds := make(map[int]int)
-	for _, resourceId := range request.ResourceIds {
-		requestedResourceIds[resourceId] = resourceId
-		//appIdsForAuthorization[appId] = appId
-	}
-	requestedToEliminate := make(map[int]*resourceGroup.ResourceGroupMapping)
-	existingResourceIds := make(map[int]int)
-	for _, mapping := range mappings {
-		existingResourceIds[mapping.ResourceId] = mapping.ResourceId
-		if _, ok := requestedResourceIds[mapping.ResourceId]; !ok {
-			//this resource is not in request, need to eliminate
-			requestedToEliminate[mapping.ResourceId] = mapping
-		}
-		//appIdsForAuthorization[mapping.ResourceId] = mapping.ResourceId
-	}
 
-	for _, resourceId := range request.ResourceIds {
-		if _, ok := existingResourceIds[resourceId]; ok {
-			// app already added in mapping
-			continue
+	if request.FilterCriteria != nil {
+		// Dynamic group: no resource_group_mapping rows at all. Delete any left over from
+		// before this group was converted from static to dynamic.
+		for _, mapping := range mappings {
+			err = impl.resourceGroupMappingRepository.Delete(mapping, tx)
+			if err != nil {
+				impl.logger.Errorw("error in deleting resource group mapping", "error", err)
+				return nil, err
+			}
 		}
-		mapping := &resourceGroup.ResourceGroupMapping{
-			ResourceGroupId: existingModel.Id,
-			ResourceId:      resourceId,
-			ResourceKey:     request.GroupType.getMappedResourceKey(resourceKeyToId), //resourceKeyToId[mappedResource.ResourceKey],
-			AuditLog:        sql.AuditLog{CreatedOn: time.Now(), CreatedBy: request.UserId, UpdatedBy: request.UserId, UpdatedOn: time.Now()},
+	} else {
+		requestedResourceIds := make(map[int]int)
+		for _, resourceId := range request.ResourceIds {
+			requestedResourceIds[resourceId] = resourceId
+			//appIdsForAuthorization[appId] = appId
 		}
-		_, err = impl.resourceGroupMappingRepository.Save(mapping, tx)
-		if err != nil {
-			impl.logger.Errorw("error in creating resource group", "error", err)
-			return nil, err
+		requestedToEliminate := make(map[int]*resourceGroup.ResourceGroupMapping)
+		existingResourceIds := make(map[int]int)
+		for _, mapping := range mappings {
+			existingResourceIds[mapping.ResourceId] = mapping.ResourceId
+			if _, ok := requestedResourceIds[mapping.ResourceId]; !ok {
+				//this resource is not in request, need to eliminate
+				requestedToEliminate[mapping.ResourceId] = mapping
+			}
+			//appIdsForAuthorization[mapping.ResourceId] = mapping.ResourceId
 		}
-	}
 
-	for _, resourceGroupMapping := range requestedToEliminate {
-		err = impl.resourceGroupMappingRepository.Delete(resourceGroupMapping, tx)
-		if err != nil {
-			impl.logger.Errorw("error in deleting resource group mapping", "error", err)
-			return nil, err
+		for _, resourceId := range request.ResourceIds {
+			if _, ok := existingResourceIds[resourceId]; ok {
+				// app already added in mapping
+				continue
+			}
+			mapping := &resourceGroup.ResourceGroupMapping{
+				ResourceGroupId: existingModel.Id,
+				ResourceId:      resourceId,
+				ResourceKey:     request.GroupType.getMappedResourceKey(resourceKeyToId), //resourceKeyToId[mappedResource.ResourceKey],
+				AuditLog:        sql.AuditLog{CreatedOn: time.Now(), CreatedBy: request.UserId, UpdatedBy: request.UserId, UpdatedOn: time.Now()},
+			}
+			_, err = impl.resourceGroupMappingRepository.Save(mapping, tx)
+			if err != nil {
+				impl.logger.Errorw("error in creating resource group", "error", err)
+				return nil, err
+			}
+		}
+
+		for _, resourceGroupMapping := range requestedToEliminate {
+			err = impl.resourceGroupMappingRepository.Delete(resourceGroupMapping, tx)
+			if err != nil {
+				impl.logger.Errorw("error in deleting resource group mapping", "error", err)
+				return nil, err
+			}
 		}
 	}
 
@@ -354,6 +432,24 @@ func (impl *ResourceGroupServiceImpl) GetActiveResourceGroupList(token string, c
 
 	for _, resourceGroup := range resourceGroups {
 		resourceIDs := resourceIdsMap[resourceGroup.Id]
+		var criteria *FilterCriteria
+		if resourceGroup.FilterCriteria != "" {
+			// Dynamic group: resolve its criteria to the currently-matching app IDs *before*
+			// the len(resourceIDs) > 0 check below, instead of relying on
+			// resource_group_mapping (which a dynamic group never has rows in).
+			parsedCriteria, err := unmarshalFilterCriteria(resourceGroup.FilterCriteria)
+			if err != nil {
+				impl.logger.Errorw("error in unmarshalling filter criteria", "error", err, "resourceGroupId", resourceGroup.Id)
+				return nil, err
+			}
+			resolvedIds, err := impl.resolveFilterCriteriaToResourceIds(parsedCriteria, resourceGroup.ResourceId)
+			if err != nil {
+				impl.logger.Errorw("error in resolving filter criteria", "error", err, "resourceGroupId", resourceGroup.Id)
+				return nil, err
+			}
+			criteria = parsedCriteria
+			resourceIDs = resolvedIds
+		}
 		if len(resourceIDs) > 0 {
 			resourceGroupDto := &ResourceGroupDto{
 				Id:               resourceGroup.Id,
@@ -362,6 +458,7 @@ func (impl *ResourceGroupServiceImpl) GetActiveResourceGroupList(token string, c
 				ResourceIds:      resourceIDs,
 				GroupType:        groupType,
 				ParentResourceId: resourceGroup.ResourceId,
+				FilterCriteria:   criteria,
 			}
 			//backward compatibility
 			if groupType == APP_GROUP {
@@ -493,9 +590,50 @@ func (impl *ResourceGroupServiceImpl) checkAuthForResources(resourceIdsForAuthor
 	return unauthorizedResources, nil
 }
 
+// resolveFilterCriteriaToResourceIds resolves a dynamic group's filter criteria to the app IDs
+// that currently match, within the env the group belongs to (envId -- app-group's
+// ParentResourceId). Reuses the exact same query path Application Groups' Overview tab filter
+// uses, so "what the filter shows" and "what's in this group" never drift apart.
+func (impl *ResourceGroupServiceImpl) resolveFilterCriteriaToResourceIds(criteria *FilterCriteria, envId int) ([]int, error) {
+	appListingFilter := helper.AppListingFilter{
+		Environments: []int{envId},
+		AppStatuses:  criteria.AppStatuses,
+		Teams:        criteria.Teams,
+	}
+	if criteria.TagFilters != nil {
+		appListingFilter.TagFilters = &criteria.TagFilters
+	}
+	envContainers, err := impl.appListingRepository.FetchAppsEnvContainersWithFilter(appListingFilter)
+	if err != nil {
+		impl.logger.Errorw("error in resolving filter criteria to app ids", "error", err, "envId", envId)
+		return nil, err
+	}
+	resourceIds := make([]int, 0, len(envContainers))
+	for _, envContainer := range envContainers {
+		resourceIds = append(resourceIds, envContainer.AppId)
+	}
+	return resourceIds, nil
+}
+
+func unmarshalFilterCriteria(raw string) (*FilterCriteria, error) {
+	criteria := &FilterCriteria{}
+	if err := json.Unmarshal([]byte(raw), criteria); err != nil {
+		return nil, err
+	}
+	return criteria, nil
+}
+
 func (impl *ResourceGroupServiceImpl) checkAuthForResourceGroup(request *ResourceGroupDto, action string, token string) error {
+	resourceIds := request.ResourceIds
+	if request.FilterCriteria != nil {
+		resolvedIds, err := impl.resolveFilterCriteriaToResourceIds(request.FilterCriteria, request.ParentResourceId)
+		if err != nil {
+			return err
+		}
+		resourceIds = resolvedIds
+	}
 	resourceIdsForAuthorization := make(map[int]int)
-	for _, resourceId := range request.ResourceIds {
+	for _, resourceId := range resourceIds {
 		resourceIdsForAuthorization[resourceId] = resourceId
 	}
 	unauthorizedResources, err := impl.checkAuthForResources(resourceIdsForAuthorization, token, request.CheckAuthBatch, action, request.GroupType, request.ParentResourceId)
