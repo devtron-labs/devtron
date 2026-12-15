@@ -72,7 +72,8 @@ import (
 )
 
 type PipelineRestHandlerEnvConfig struct {
-	UseArtifactListApiV2 bool `env:"USE_ARTIFACT_LISTING_API_V2" envDefault:"true" description:"To use the V2 API for listing artifacts in Listing the images in pipeline"` //deprecated
+	UseArtifactListApiV2      bool `env:"USE_ARTIFACT_LISTING_API_V2" envDefault:"true" description:"To use the V2 API for listing artifacts in Listing the images in pipeline"` //deprecated
+	EnforceUpdatePipelineRbac bool `env:"ENFORCE_UPDATE_PIPELINE_RBAC" envDefault:"false" description:"If enabled, editing existing CI/CD pipelines of devtron apps additionally requires the updatepipeline action on applications"`
 }
 
 type DevtronAppRestHandler interface {

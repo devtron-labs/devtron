@@ -432,6 +432,11 @@ func (handler *PipelineConfigRestHandlerImpl) PatchCiPipelines(w http.ResponseWr
 			haveCiPatchAccess = handler.enforcer.Enforce(token, casbin.ResourceJobs, casbin.ActionCreate, resourceName) && handler.enforcer.Enforce(token, casbin.ResourceWorkflow, casbin.ActionCreate, workflowResourceName)
 		}
 	}
+	// editing an existing CI pipeline's settings additionally needs updatepipeline when enforced
+	// (job apps pass inside the helper); UPDATE_SOURCE is the full pipeline edit here (UPDATE_PIPELINE in enterprise)
+	if haveCiPatchAccess && patchRequest.Action == bean.UPDATE_SOURCE && !handler.hasPipelineUpdateAccess(token, app) {
+		haveCiPatchAccess = false
+	}
 	if !haveCiPatchAccess {
 		common.WriteJsonResp(w, fmt.Errorf("unauthorized user"), "Unauthorized User", http.StatusForbidden)
 		return

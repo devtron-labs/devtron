@@ -381,6 +381,12 @@ func (handler *PipelineConfigRestHandlerImpl) PatchCdPipeline(w http.ResponseWri
 		common.WriteJsonResp(w, fmt.Errorf("unauthorized user"), "Unauthorized User", http.StatusForbidden)
 		return
 	}
+	// editing an existing pipeline's settings (pre/post deploy, strategy, trigger type) additionally needs
+	// updatepipeline when enforced; create/delete are gated above by their lifecycle actions
+	if cdPipeline.Action == bean.CD_UPDATE && !handler.hasPipelineUpdateAccess(token, app) {
+		common.WriteJsonResp(w, fmt.Errorf("unauthorized user"), "Unauthorized User", http.StatusForbidden)
+		return
+	}
 
 	object := handler.enforcerUtil.GetAppRBACByAppIdAndPipelineId(cdPipeline.AppId, cdPipeline.Pipeline.Id)
 	// keep environment:update for the env-scoped gate on both delete and config patches
