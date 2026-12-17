@@ -74,6 +74,7 @@ type AppListingService interface {
 
 	FetchAppsByEnvironmentV2(fetchAppListingRequest FetchAppListingRequest, w http.ResponseWriter, r *http.Request, token string) ([]*AppView.AppEnvironmentContainer, int, error)
 	FetchOverviewAppsByEnvironment(envId, limit, offset int) (*OverviewAppsByEnvironmentBean, error)
+	FetchOverviewAppsByEnvironmentWithFilter(envId int, filterRequest AppGroupFilterRequest) (*OverviewAppsByEnvironmentBean, error)
 	FetchAppsEnvContainers(envId int, appIds []int, limit, offset int) ([]*AppView.AppEnvironmentContainer, error)
 }
 
@@ -98,6 +99,19 @@ type FetchAppListingRequest struct {
 	AppIds            []int              `json:"-"` // internal use only
 	// IsClusterOrNamespaceSelected bool             `json:"isClusterOrNamespaceSelected"`
 }
+
+// AppGroupFilterRequest is the filter payload for POST /app/list/group/{env-id}.
+// Unlike FetchAppListingRequest, it only carries fields relevant to a single,
+// already-known environment -- no environments/namespaces/sortBy/deploymentGroupId.
+type AppGroupFilterRequest struct {
+	AppStatuses []string           `json:"appStatuses"`
+	Teams       []int              `json:"teams"`
+	TagFilters  []helper.TagFilter `json:"tagFilters" validate:"omitempty,dive"`
+	// AppIds carries the currently-selected saved group, if any; it combines
+	// as AND with the other filters, server-side.
+	AppIds []int `json:"appIds"`
+}
+
 type AppNameTypeIdContainer struct {
 	AppName string `json:"appName"`
 	Type    string `json:"type"`
@@ -256,6 +270,40 @@ const (
 )
 
 func (impl AppListingServiceImpl) FetchOverviewAppsByEnvironment(envId, limit, offset int) (*OverviewAppsByEnvironmentBean, error) {
+	var appIds []int
+	envContainers, err := impl.FetchAppsEnvContainers(envId, appIds, limit, offset)
+	if err != nil {
+		impl.Logger.Errorw("failed to fetch env containers", "err", err, "envId", envId)
+		return &OverviewAppsByEnvironmentBean{}, err
+	}
+	return impl.buildOverviewAppsByEnvironmentBean(envId, envContainers)
+}
+
+// FetchOverviewAppsByEnvironmentWithFilter is the filtered variant of FetchOverviewAppsByEnvironment:
+// it resolves app status/project/tag filters (and an optional saved-group appIds list) against
+// GetQueryForAppEnvContainers directly, instead of the unfiltered FetchAppsEnvContainers path.
+func (impl AppListingServiceImpl) FetchOverviewAppsByEnvironmentWithFilter(envId int, filterRequest AppGroupFilterRequest) (*OverviewAppsByEnvironmentBean, error) {
+	appListingFilter := helper.AppListingFilter{
+		Environments: []int{envId},
+		AppStatuses:  filterRequest.AppStatuses,
+		Teams:        filterRequest.Teams,
+		AppIds:       filterRequest.AppIds,
+	}
+	if filterRequest.TagFilters != nil {
+		appListingFilter.TagFilters = &filterRequest.TagFilters
+	}
+	envContainers, err := impl.appListingRepository.FetchAppsEnvContainersWithFilter(appListingFilter)
+	if err != nil {
+		impl.Logger.Errorw("failed to fetch filtered env containers", "err", err, "envId", envId, "filter", appListingFilter)
+		return &OverviewAppsByEnvironmentBean{}, err
+	}
+	return impl.buildOverviewAppsByEnvironmentBean(envId, envContainers)
+}
+
+// buildOverviewAppsByEnvironmentBean fills in environment metadata and per-app enrichment
+// (last-deployed image, git commits) for an already-fetched list of env containers. Shared by
+// the unfiltered and filtered Application Groups overview paths so they stay in sync.
+func (impl AppListingServiceImpl) buildOverviewAppsByEnvironmentBean(envId int, envContainers []*AppView.AppEnvironmentContainer) (*OverviewAppsByEnvironmentBean, error) {
 	resp := &OverviewAppsByEnvironmentBean{}
 	env, err := impl.environmentRepository.FindById(envId)
 	if err != nil {
@@ -285,12 +333,6 @@ func (impl AppListingServiceImpl) FetchOverviewAppsByEnvironment(envId, limit, o
 		} else {
 			resp.CreatedBy = fmt.Sprintf("%s (inactive)", createdBy.EmailId)
 		}
-	}
-	var appIds []int
-	envContainers, err := impl.FetchAppsEnvContainers(envId, appIds, limit, offset)
-	if err != nil {
-		impl.Logger.Errorw("failed to fetch env containers", "err", err, "envId", envId)
-		return resp, err
 	}
 
 	artifactIds := make([]int, 0)
@@ -323,7 +365,7 @@ func (impl AppListingServiceImpl) FetchOverviewAppsByEnvironment(envId, limit, o
 		}
 	}
 	resp.Apps = envContainers
-	return resp, err
+	return resp, nil
 }
 
 func getUniqueArtifacts(artifactIds []int) (uniqueArtifactIds []int) {

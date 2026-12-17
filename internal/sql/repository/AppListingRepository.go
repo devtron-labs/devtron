@@ -52,6 +52,7 @@ type AppListingRepository interface {
 	FindAppCount(isProd bool) (int, error)
 	FetchAppsByEnvironmentV2(appListingFilter helper.AppListingFilter) ([]*AppView.AppEnvironmentContainer, int, error)
 	FetchAppsEnvContainers(envId int, appIds []int, limit, offset int) ([]*AppView.AppEnvironmentContainer, error)
+	FetchAppsEnvContainersWithFilter(appListingFilter helper.AppListingFilter) ([]*AppView.AppEnvironmentContainer, error)
 	FetchLastDeployedImage(appId, envId int) (*LastDeployed, error)
 }
 
@@ -169,6 +170,57 @@ func (impl *AppListingRepositoryImpl) FetchAppsEnvContainers(envId int, appIds [
 	var envContainers []*AppView.AppEnvironmentContainer
 	_, err := impl.dbConnection.Query(&envContainers, query, queryParams...)
 	return envContainers, err
+}
+
+// FetchAppsEnvContainersWithFilter is the Application Groups' overview-tab counterpart to
+// FetchAppsByEnvironmentV2 (the devtron-app List page): it reuses the same
+// GetQueryForAppEnvContainers builder -- and therefore the same app_status/team_id/tagFilters
+// WHERE-clause semantics -- scoped to appListingFilter.Environments (expected to be exactly
+// one env-id here), instead of FetchAppsEnvContainers' separate, unfiltered query.
+func (impl *AppListingRepositoryImpl) FetchAppsEnvContainersWithFilter(appListingFilter helper.AppListingFilter) ([]*AppView.AppEnvironmentContainer, error) {
+	query, queryParams, err := impl.appListingRepositoryQueryBuilder.GetQueryForAppEnvContainers(appListingFilter)
+	if err != nil {
+		impl.Logger.Errorw("error in building query for app env containers with filter", "err", err, "filter", appListingFilter)
+		return nil, err
+	}
+	query += " ORDER BY a.app_name "
+
+	var envContainers []*AppView.AppEnvironmentContainer
+	_, err = impl.dbConnection.Query(&envContainers, query, queryParams...)
+	if err != nil {
+		impl.Logger.Errorw("error in fetching app env containers with filter", "err", err, "filter", appListingFilter)
+		return nil, err
+	}
+
+	pipelineIds := make([]int, 0, len(envContainers))
+	for _, item := range envContainers {
+		if item.PipelineId > 0 {
+			pipelineIds = append(pipelineIds, item.PipelineId)
+		}
+	}
+	if len(pipelineIds) == 0 {
+		return envContainers, nil
+	}
+
+	lastDeployedQuery, lastDeployedParams := impl.appListingRepositoryQueryBuilder.BuildAppListingQueryLastDeploymentTimeV2(pipelineIds)
+	var lastDeployedTimeDTO []*AppView.AppEnvironmentContainer
+	_, err = impl.dbConnection.Query(&lastDeployedTimeDTO, lastDeployedQuery, lastDeployedParams...)
+	if err != nil {
+		impl.Logger.Errorw("error in getting latest deployment time for given pipelines", "err", err, "pipelines", pipelineIds)
+		return nil, err
+	}
+	lastDeployedTimeMap := make(map[int]string, len(lastDeployedTimeDTO))
+	for _, item := range lastDeployedTimeDTO {
+		if _, ok := lastDeployedTimeMap[item.PipelineId]; !ok {
+			lastDeployedTimeMap[item.PipelineId] = item.LastDeployedTime
+		}
+	}
+	for _, item := range envContainers {
+		if lastDeployedTime, ok := lastDeployedTimeMap[item.PipelineId]; ok {
+			item.LastDeployedTime = lastDeployedTime
+		}
+	}
+	return envContainers, nil
 }
 
 func (impl *AppListingRepositoryImpl) FetchLastDeployedImage(appId, envId int) (*LastDeployed, error) {

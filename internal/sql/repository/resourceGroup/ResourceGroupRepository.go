@@ -29,6 +29,10 @@ type ResourceGroup struct {
 	Active      bool     `sql:"active,notnull"`
 	ResourceId  int      `sql:"resource_id,notnull"`
 	ResourceKey int      `sql:"resource_key,notnull"`
+	// FilterCriteria is a JSON-serialized filter definition (app status/project/tags), set only
+	// for app-group groups defined by a filter instead of a static resourceIds list. Empty
+	// string means "no criteria" (a static group).
+	FilterCriteria string `sql:"filter_criteria,type:jsonb"`
 	sql.AuditLog
 }
 

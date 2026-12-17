@@ -48,4 +48,8 @@ func (router AppListingRouterImpl) InitAppListingRouter(appListingRouter *mux.Ro
 	appListingRouter.Path("/group/{env-id}").
 		HandlerFunc(router.appListingRestHandler.FetchOverviewAppsByEnvironment).
 		Methods("GET")
+
+	appListingRouter.Path("/group/{env-id}").
+		HandlerFunc(router.appListingRestHandler.FetchOverviewAppsByEnvironmentWithFilter).
+		Methods("POST")
 }
