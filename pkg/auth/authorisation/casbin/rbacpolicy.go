@@ -73,6 +73,11 @@ const (
 	// Lowercase for the same store-normalization reason as ActionCreateApp above.
 	ActionCreatePipeline = "createpipeline"
 	ActionDeletePipeline = "deletepipeline"
+	// ActionUpdatePipeline gates editing the settings of existing CI/CD pipelines of a devtron app (pre/post
+	// stages, strategy, trigger type), decoupled from ActionUpdate which continues to gate config editing.
+	// Only enforced when ENFORCE_UPDATE_PIPELINE_RBAC is enabled. admin/manager/super-admin pass via their
+	// wildcard (`*`). Lowercase for the same store-normalization reason as ActionCreateApp above.
+	ActionUpdatePipeline = "updatepipeline"
 
 	ClusterResourceRegex         = "%s/%s"    // {cluster}/{namespace}
 	ClusterObjectRegex           = "%s/%s/%s" // {groupName}/{kindName}/{objectName}
