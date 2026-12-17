@@ -53,7 +53,7 @@ type ConfigMapService interface {
 	CMGlobalFetch(appId int) (*bean.ConfigDataRequest, error)
 	CMEnvironmentAddUpdate(configMapRequest *bean.ConfigDataRequest) (*bean.ConfigDataRequest, error)
 	CMEnvironmentFetch(appId int, envId int) (*bean.ConfigDataRequest, error)
-	CMGlobalFetchForEdit(name string, id int) (*bean.ConfigDataRequest, error)
+	CMGlobalFetchForEdit(name string, id int, appId int) (*bean.ConfigDataRequest, error)
 	CMEnvironmentFetchForEdit(name string, id int, appId int, envId int) (*bean.ConfigDataRequest, error)
 
 	CmCsConfigGlobalFetchUsingAppId(name string, appId int, resourceType bean.ResourceType) (*bean.ConfigDataRequest, error)
@@ -64,17 +64,17 @@ type ConfigMapService interface {
 	CSEnvironmentAddUpdate(configMapRequest *bean.ConfigDataRequest) (*bean.ConfigDataRequest, error)
 	CSEnvironmentFetch(appId int, envId int) (*bean.ConfigDataRequest, error)
 
-	CMGlobalDelete(name string, id int, userId int32) (bool, error)
-	CMEnvironmentDelete(name string, id int, userId int32) (bool, error)
-	CSGlobalDelete(name string, id int, userId int32) (bool, error)
-	CSEnvironmentDelete(name string, id int, userId int32) (bool, error)
+	CMGlobalDelete(name string, id int, appId int, userId int32) (bool, error)
+	CMEnvironmentDelete(name string, id int, appId int, envId int, userId int32) (bool, error)
+	CSGlobalDelete(name string, id int, appId int, userId int32) (bool, error)
+	CSEnvironmentDelete(name string, id int, appId int, envId int, userId int32) (bool, error)
 
 	CMGlobalDeleteByAppId(name string, appId int, userId int32) (bool, error)
 	CMEnvironmentDeleteByAppIdAndEnvId(name string, appId int, envId int, userId int32) (bool, error)
 	CSGlobalDeleteByAppId(name string, appId int, userId int32) (bool, error)
 	CSEnvironmentDeleteByAppIdAndEnvId(name string, appId int, envId int, userId int32) (bool, error)
 
-	CSGlobalFetchForEdit(name string, id int) (*bean.ConfigDataRequest, error)
+	CSGlobalFetchForEdit(name string, id int, appId int) (*bean.ConfigDataRequest, error)
 	CSEnvironmentFetchForEdit(name string, id int, appId int, envId int) (*bean.ConfigDataRequest, error)
 	ConfigSecretGlobalBulkPatch(bulkPatchRequest *bean.BulkPatchRequest) (*bean.BulkPatchRequest, error)
 	ConfigSecretEnvironmentBulkPatch(bulkPatchRequest *bean.BulkPatchRequest) (*bean.BulkPatchRequest, error)
@@ -126,6 +126,34 @@ func NewConfigMapServiceImpl(chartRepository chartRepoRepository.ChartRepository
 	}
 }
 
+// getAppLevelConfigForApp fetches the app level config row by id and makes sure it belongs to appId.
+// On any repository error the (possibly empty) model is returned along with the error, same as the repository.
+func (impl ConfigMapServiceImpl) getAppLevelConfigForApp(id, appId int) (*chartConfig.ConfigMapAppModel, error) {
+	model, err := impl.configMapRepository.GetByIdAppLevel(id)
+	if err != nil {
+		return model, err
+	}
+	if model.AppId != appId {
+		impl.logger.Warnw("app level config does not belong to the requested app", "id", id, "appId", appId, "configAppId", model.AppId)
+		return nil, util.NewResourceNotFoundError("config", strconv.Itoa(id))
+	}
+	return model, nil
+}
+
+// getEnvLevelConfigForAppEnv fetches the env level config row by id and makes sure it belongs to appId and envId.
+// On any repository error the (possibly empty) model is returned along with the error, same as the repository.
+func (impl ConfigMapServiceImpl) getEnvLevelConfigForAppEnv(id, appId, envId int) (*chartConfig.ConfigMapEnvModel, error) {
+	model, err := impl.configMapRepository.GetByIdEnvLevel(id)
+	if err != nil {
+		return model, err
+	}
+	if model.AppId != appId || model.EnvironmentId != envId {
+		impl.logger.Warnw("env level config does not belong to the requested app and environment", "id", id, "appId", appId, "envId", envId, "configAppId", model.AppId, "configEnvId", model.EnvironmentId)
+		return nil, util.NewResourceNotFoundError("config", strconv.Itoa(id))
+	}
+	return model, nil
+}
+
 func (impl ConfigMapServiceImpl) checkIfConfigDataAlreadyExist(appId int) (int, error) {
 	config, err := impl.configMapRepository.GetByAppIdAppLevel(appId)
 	if err != nil && err != pg.ErrNoRows {
@@ -157,7 +185,7 @@ func (impl ConfigMapServiceImpl) CMGlobalAddUpdate(configMapRequest *bean.Config
 		configMapRequest.Id = requestId
 	}
 	if configMapRequest.Id > 0 {
-		model, err = impl.configMapRepository.GetByIdAppLevel(configMapRequest.Id)
+		model, err = impl.getAppLevelConfigForApp(configMapRequest.Id, configMapRequest.AppId)
 		if err != nil {
 			impl.logger.Errorw("error while fetching from db", "error", err)
 			return nil, err
@@ -296,7 +324,7 @@ func (impl ConfigMapServiceImpl) CMEnvironmentAddUpdate(configMapRequest *bean.C
 
 	var model *chartConfig.ConfigMapEnvModel
 	if configMapRequest.Id > 0 {
-		model, err = impl.configMapRepository.GetByIdEnvLevel(configMapRequest.Id)
+		model, err = impl.getEnvLevelConfigForAppEnv(configMapRequest.Id, configMapRequest.AppId, configMapRequest.EnvironmentId)
 	} else if configMapRequest.AppId > 0 && configMapRequest.EnvironmentId > 0 {
 		model, err = impl.configMapRepository.GetByAppIdAndEnvIdEnvLevel(configMapRequest.AppId, configMapRequest.EnvironmentId)
 	}
@@ -391,8 +419,8 @@ func (impl ConfigMapServiceImpl) CMEnvironmentAddUpdate(configMapRequest *bean.C
 	return configMapRequest, nil
 }
 
-func (impl ConfigMapServiceImpl) CMGlobalFetchForEdit(name string, id int) (*bean.ConfigDataRequest, error) {
-	configMapGlobal, err := impl.configMapRepository.GetByIdAppLevel(id)
+func (impl ConfigMapServiceImpl) CMGlobalFetchForEdit(name string, id int, appId int) (*bean.ConfigDataRequest, error) {
+	configMapGlobal, err := impl.getAppLevelConfigForApp(id, appId)
 	if err != nil && pg.ErrNoRows != err {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return nil, err
@@ -567,7 +595,7 @@ func (impl ConfigMapServiceImpl) CSGlobalAddUpdate(configMapRequest *bean.Config
 	}
 	var model *chartConfig.ConfigMapAppModel
 	if configMapRequest.Id > 0 {
-		model, err = impl.configMapRepository.GetByIdAppLevel(configMapRequest.Id)
+		model, err = impl.getAppLevelConfigForApp(configMapRequest.Id, configMapRequest.AppId)
 		if err != nil {
 			impl.logger.Errorw("error while fetching from db", "error", err)
 			return nil, err
@@ -728,7 +756,7 @@ func (impl ConfigMapServiceImpl) CSEnvironmentAddUpdate(configMapRequest *bean.C
 
 	var model *chartConfig.ConfigMapEnvModel
 	if configMapRequest.Id > 0 {
-		model, err = impl.configMapRepository.GetByIdEnvLevel(configMapRequest.Id)
+		model, err = impl.getEnvLevelConfigForAppEnv(configMapRequest.Id, configMapRequest.AppId, configMapRequest.EnvironmentId)
 	} else if configMapRequest.AppId > 0 && configMapRequest.EnvironmentId > 0 {
 		model, err = impl.configMapRepository.GetByAppIdAndEnvIdEnvLevel(configMapRequest.AppId, configMapRequest.EnvironmentId)
 	}
@@ -944,9 +972,9 @@ func (impl ConfigMapServiceImpl) CSEnvironmentFetch(appId int, envId int) (*bean
 	return configDataRequest, nil
 }
 
-func (impl ConfigMapServiceImpl) CMGlobalDelete(name string, id int, userId int32) (bool, error) {
+func (impl ConfigMapServiceImpl) CMGlobalDelete(name string, id int, appId int, userId int32) (bool, error) {
 
-	model, err := impl.configMapRepository.GetByIdAppLevel(id)
+	model, err := impl.getAppLevelConfigForApp(id, appId)
 	if err != nil {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return false, err
@@ -1002,9 +1030,9 @@ func (impl ConfigMapServiceImpl) CMGlobalDelete(name string, id int, userId int3
 	return true, nil
 }
 
-func (impl ConfigMapServiceImpl) CMEnvironmentDelete(name string, id int, userId int32) (bool, error) {
+func (impl ConfigMapServiceImpl) CMEnvironmentDelete(name string, id int, appId int, envId int, userId int32) (bool, error) {
 
-	model, err := impl.configMapRepository.GetByIdEnvLevel(id)
+	model, err := impl.getEnvLevelConfigForAppEnv(id, appId, envId)
 	if err != nil {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return false, err
@@ -1059,9 +1087,9 @@ func (impl ConfigMapServiceImpl) CMEnvironmentDelete(name string, id int, userId
 	return true, nil
 }
 
-func (impl ConfigMapServiceImpl) CSGlobalDelete(name string, id int, userId int32) (bool, error) {
+func (impl ConfigMapServiceImpl) CSGlobalDelete(name string, id int, appId int, userId int32) (bool, error) {
 
-	model, err := impl.configMapRepository.GetByIdAppLevel(id)
+	model, err := impl.getAppLevelConfigForApp(id, appId)
 	if err != nil {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return false, err
@@ -1117,9 +1145,9 @@ func (impl ConfigMapServiceImpl) CSGlobalDelete(name string, id int, userId int3
 	return true, nil
 }
 
-func (impl ConfigMapServiceImpl) CSEnvironmentDelete(name string, id int, userId int32) (bool, error) {
+func (impl ConfigMapServiceImpl) CSEnvironmentDelete(name string, id int, appId int, envId int, userId int32) (bool, error) {
 
-	model, err := impl.configMapRepository.GetByIdEnvLevel(id)
+	model, err := impl.getEnvLevelConfigForAppEnv(id, appId, envId)
 	if err != nil {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return false, err
@@ -1386,8 +1414,8 @@ func (impl ConfigMapServiceImpl) CSEnvironmentDeleteByAppIdAndEnvId(name string,
 
 ////
 
-func (impl ConfigMapServiceImpl) CSGlobalFetchForEdit(name string, id int) (*bean.ConfigDataRequest, error) {
-	configMapEnvLevel, err := impl.configMapRepository.GetByIdAppLevel(id)
+func (impl ConfigMapServiceImpl) CSGlobalFetchForEdit(name string, id int, appId int) (*bean.ConfigDataRequest, error) {
+	configMapEnvLevel, err := impl.getAppLevelConfigForApp(id, appId)
 	if err != nil {
 		impl.logger.Errorw("error while fetching from db", "error", err)
 		return nil, err
@@ -1420,7 +1448,7 @@ func (impl ConfigMapServiceImpl) CSEnvironmentFetchForEdit(name string, id int, 
 	configsList := &bean.SecretsList{}
 	var configs []*bean.ConfigData
 	if id > 0 {
-		configMapEnvLevel, err := impl.configMapRepository.GetByIdEnvLevel(id)
+		configMapEnvLevel, err := impl.getEnvLevelConfigForAppEnv(id, appId, envId)
 		if err != nil {
 			impl.logger.Errorw("error while fetching from db", "error", err)
 			return nil, err

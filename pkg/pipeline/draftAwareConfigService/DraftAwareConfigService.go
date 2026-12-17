@@ -114,7 +114,7 @@ func (impl *DraftAwareConfigServiceImpl) CSEnvironmentAddUpdate(ctx context.Cont
 }
 
 func (impl *DraftAwareConfigServiceImpl) CMGlobalDelete(ctx context.Context, name string, deleteReq *bean.ConfigDataRequest, userMetadata *userBean.UserMetadata) (bool, error) {
-	resp, err := impl.configMapService.CMGlobalDelete(name, deleteReq.Id, deleteReq.UserId)
+	resp, err := impl.configMapService.CMGlobalDelete(name, deleteReq.Id, deleteReq.AppId, deleteReq.UserId)
 	if err != nil {
 		impl.logger.Errorw("service err, CMGlobalDelete", "appId", deleteReq.AppId, "id", deleteReq.Id, "name", name, "err", err)
 		return false, err
@@ -124,7 +124,7 @@ func (impl *DraftAwareConfigServiceImpl) CMGlobalDelete(ctx context.Context, nam
 }
 
 func (impl *DraftAwareConfigServiceImpl) CMEnvironmentDelete(ctx context.Context, name string, deleteReq *bean.ConfigDataRequest, userMetadata *userBean.UserMetadata) (bool, error) {
-	resp, err := impl.configMapService.CMEnvironmentDelete(name, deleteReq.Id, deleteReq.UserId)
+	resp, err := impl.configMapService.CMEnvironmentDelete(name, deleteReq.Id, deleteReq.AppId, deleteReq.EnvironmentId, deleteReq.UserId)
 	if err != nil {
 		impl.logger.Errorw("service err, CMEnvironmentDelete", "appId", deleteReq.AppId, "envId", deleteReq.EnvironmentId, "id", deleteReq.Id, "err", err)
 		return false, err
@@ -134,7 +134,7 @@ func (impl *DraftAwareConfigServiceImpl) CMEnvironmentDelete(ctx context.Context
 }
 
 func (impl *DraftAwareConfigServiceImpl) CSGlobalDelete(ctx context.Context, name string, deleteReq *bean.ConfigDataRequest, userMetadata *userBean.UserMetadata) (bool, error) {
-	resp, err := impl.configMapService.CSGlobalDelete(name, deleteReq.Id, deleteReq.UserId)
+	resp, err := impl.configMapService.CSGlobalDelete(name, deleteReq.Id, deleteReq.AppId, deleteReq.UserId)
 	if err != nil {
 		impl.logger.Errorw("service err, CSGlobalDelete", "appId", deleteReq.AppId, "id", deleteReq.Id, "name", name, "err", err)
 		return false, err
@@ -144,7 +144,7 @@ func (impl *DraftAwareConfigServiceImpl) CSGlobalDelete(ctx context.Context, nam
 }
 
 func (impl *DraftAwareConfigServiceImpl) CSEnvironmentDelete(ctx context.Context, name string, deleteReq *bean.ConfigDataRequest, userMetadata *userBean.UserMetadata) (bool, error) {
-	resp, err := impl.configMapService.CSEnvironmentDelete(name, deleteReq.Id, deleteReq.UserId)
+	resp, err := impl.configMapService.CSEnvironmentDelete(name, deleteReq.Id, deleteReq.AppId, deleteReq.EnvironmentId, deleteReq.UserId)
 	if err != nil {
 		impl.logger.Errorw("service err, CSEnvironmentDelete", "appId", deleteReq.AppId, "id", deleteReq.Id, "name", name, "err", err)
 		return false, err
@@ -184,7 +184,7 @@ func (impl *DraftAwareConfigServiceImpl) UpdateEnvironmentProperties(ctx context
 }
 
 func (impl *DraftAwareConfigServiceImpl) ResetEnvironmentProperties(ctx context.Context, propertiesRequest *bean.EnvironmentProperties, userMetadata *userBean.UserMetadata) (bool, error) {
-	isSuccess, err := impl.propertiesConfigService.ResetEnvironmentProperties(propertiesRequest.Id, propertiesRequest.UserId)
+	isSuccess, err := impl.propertiesConfigService.ResetEnvironmentProperties(propertiesRequest.Id, propertiesRequest.AppId, propertiesRequest.EnvironmentId, propertiesRequest.UserId)
 	if err != nil {
 		impl.logger.Errorw("service err, ResetEnvironmentProperties", "chartEnvConfigOverrideId", propertiesRequest.Id, "userId", propertiesRequest.UserId, "err", err)
 		return false, err
