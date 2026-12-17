@@ -17,7 +17,10 @@
 package repository
 
 import (
+	"fmt"
+
 	"github.com/go-pg/pg"
+	"go.uber.org/zap/zapcore"
 )
 
 type DockerRegistryIpsConfig struct {
@@ -29,6 +32,30 @@ type DockerRegistryIpsConfig struct {
 	AppliedClusterIdsCsv  string                          `sql:"applied_cluster_ids_csv"` // -1 means all_cluster
 	IgnoredClusterIdsCsv  string                          `sql:"ignored_cluster_ids_csv"`
 	Active                bool                            `sql:"active,notnull"`
+}
+
+// MarshalLogObject decides what zap prints when this model is passed as a log field.
+// Only the fields below are printed, so the image-pull credential never reaches the logs.
+// A nil *DockerRegistryIpsConfig prints as {}.
+// This does not cover the model inside another struct that is logged: zap prints that
+// struct's fields in full, so log its IDs instead.
+func (config *DockerRegistryIpsConfig) MarshalLogObject(enc zapcore.ObjectEncoder) error {
+	if config == nil {
+		return nil
+	}
+	enc.AddInt("id", config.Id)
+	enc.AddString("dockerArtifactStoreId", config.DockerArtifactStoreId)
+	enc.AddString("credentialType", string(config.CredentialType))
+	enc.AddBool("active", config.Active)
+	return nil
+}
+
+// String prints the same fields, so a plain DockerRegistryIpsConfig value is also
+// safe to log or to print with fmt (%v, %+v).
+func (config DockerRegistryIpsConfig) String() string {
+	enc := zapcore.NewMapObjectEncoder()
+	_ = config.MarshalLogObject(enc)
+	return fmt.Sprint(enc.Fields)
 }
 
 type DockerRegistryIpsCredentialType string

@@ -143,6 +143,8 @@
  | ADDITIONAL_NODE_GROUP_LABELS |  | | Add comma separated list of additional node group labels to default labels | karpenter.sh/nodepool,cloud.google.com/gke-nodepool | false |
  | APP_SYNC_IMAGE | string |quay.io/devtron/chart-sync:1227622d-132-3775 | For the app sync image, this image will be used in app-manual sync job |  | false |
  | APP_SYNC_JOB_RESOURCES_OBJ | string | | To pass the resource of app sync |  | false |
+ | APP_SYNC_JOB_VOLUMES | string | | JSON list of core/v1 Volumes added to the app manual sync job, e.g. an existing Secret/ConfigMap holding the PG_SSL_ROOT_CERT CA | [{"name":"pg-ca","secret":{"secretName":"devtron-pg-ca"}}] | false |
+ | APP_SYNC_JOB_VOLUME_MOUNTS | string | | JSON list of core/v1 VolumeMounts added to the app manual sync job container; each must reference a volume in APP_SYNC_JOB_VOLUMES | [{"name":"pg-ca","mountPath":"/etc/devtron/certs","readOnly":true}] | false |
  | APP_SYNC_SERVICE_ACCOUNT | string |chart-sync | Service account to be used in app sync Job |  | false |
  | APP_SYNC_SHUTDOWN_WAIT_DURATION | int |120 |  |  | false |
  | ARGO_AUTO_SYNC_ENABLED | bool |true | If enabled all argocd application will have auto sync enabled | true | false |
