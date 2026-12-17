@@ -243,7 +243,7 @@ func (handler ConfigMapRestHandlerImpl) CMGlobalFetchForEdit(w http.ResponseWrit
 	}
 
 	name := vars["name"]
-	response, err := handler.configMapService.CMGlobalFetchForEdit(name, cmId)
+	response, err := handler.configMapService.CMGlobalFetchForEdit(name, cmId, appId)
 	if err != nil {
 		handler.Logger.Errorw("service err, CMGlobalFetchForEdit", "err", err, "appId", appId)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
@@ -605,9 +605,10 @@ func (handler ConfigMapRestHandlerImpl) CMEnvironmentDelete(w http.ResponseWrite
 	isSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionCreate, "*")
 	userMetadata := util.GetUserMetadata(r.Context(), userId, isSuperAdmin)
 	deleteReq := &bean.ConfigDataRequest{
-		Id:     id,
-		AppId:  appId,
-		UserId: userId,
+		Id:            id,
+		AppId:         appId,
+		EnvironmentId: envId,
+		UserId:        userId,
 	}
 	res, err := handler.draftAwareResourceService.CMEnvironmentDelete(ctx, name, deleteReq, userMetadata)
 	if err != nil {
@@ -723,9 +724,10 @@ func (handler ConfigMapRestHandlerImpl) CSEnvironmentDelete(w http.ResponseWrite
 	isSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionCreate, "*")
 	userMetadata := util.GetUserMetadata(r.Context(), userId, isSuperAdmin)
 	deleteReq := &bean.ConfigDataRequest{
-		Id:     id,
-		AppId:  appId,
-		UserId: userId,
+		Id:            id,
+		AppId:         appId,
+		EnvironmentId: envId,
+		UserId:        userId,
 	}
 	res, err := handler.draftAwareResourceService.CSEnvironmentDelete(ctx, name, deleteReq, userMetadata)
 	if err != nil {
@@ -768,7 +770,7 @@ func (handler ConfigMapRestHandlerImpl) CSGlobalFetchForEdit(w http.ResponseWrit
 	}
 	//RBAC END
 
-	res, err := handler.configMapService.CSGlobalFetchForEdit(name, id)
+	res, err := handler.configMapService.CSGlobalFetchForEdit(name, id, appId)
 	if err != nil {
 		handler.Logger.Errorw("service err, CSGlobalFetchForEdit", "err", err, "appId", appId, "id", id, "name", name)
 		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)

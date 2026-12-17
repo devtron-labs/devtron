@@ -55,10 +55,6 @@ func (router UserAuthRouterImpl) InitUserAuthRouter(userAuthRouter *mux.Router) 
 	userAuthRouter.Path("/auth/callback").HandlerFunc(router.userAuthOidcHelper.GetClientApp().HandleCallback)
 	userAuthRouter.Path("/api/v1/session").HandlerFunc(router.userAuthHandler.LoginHandler)
 	userAuthRouter.Path("/refresh").HandlerFunc(router.userAuthHandler.RefreshTokenHandler)
-	// Policies mapping in orchestrator
-	userAuthRouter.Path("/admin/policy/default").
-		Queries("team", "{team}", "app", "{app}", "env", "{env}").
-		HandlerFunc(router.userAuthHandler.AddDefaultPolicyAndRoles).Methods("POST")
 	userAuthRouter.Path("/devtron/auth/verify").
 		HandlerFunc(router.userAuthHandler.AuthVerification).Methods("GET")
 	userAuthRouter.Path("/devtron/auth/verify/v2").
