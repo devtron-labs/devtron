@@ -24,6 +24,8 @@ import (
 	"strconv"
 
 	"github.com/devtron-labs/devtron/api/restHandler/common"
+	"github.com/devtron-labs/devtron/internal/sql/repository/pipelineConfig"
+	util2 "github.com/devtron-labs/devtron/internal/util"
 	"github.com/devtron-labs/devtron/pkg/auth/authorisation/casbin"
 	"github.com/devtron-labs/devtron/pkg/auth/user"
 	history2 "github.com/devtron-labs/devtron/pkg/pipeline/history"
@@ -52,6 +54,7 @@ type PipelineHistoryRestHandlerImpl struct {
 	prePostCdScriptHistoryService       history2.PrePostCdScriptHistoryService
 	enforcerUtil                        rbac.EnforcerUtil
 	deployedConfigurationHistoryService history2.DeployedConfigurationHistoryService
+	pipelineRepository                  pipelineConfig.PipelineRepository
 }
 
 func NewPipelineHistoryRestHandlerImpl(logger *zap.SugaredLogger, userAuthService user.UserService,
@@ -61,7 +64,8 @@ func NewPipelineHistoryRestHandlerImpl(logger *zap.SugaredLogger, userAuthServic
 	prePostCiScriptHistoryService history2.PrePostCiScriptHistoryService,
 	prePostCdScriptHistoryService history2.PrePostCdScriptHistoryService,
 	enforcerUtil rbac.EnforcerUtil,
-	deployedConfigurationHistoryService history2.DeployedConfigurationHistoryService) *PipelineHistoryRestHandlerImpl {
+	deployedConfigurationHistoryService history2.DeployedConfigurationHistoryService,
+	pipelineRepository pipelineConfig.PipelineRepository) *PipelineHistoryRestHandlerImpl {
 	return &PipelineHistoryRestHandlerImpl{
 		logger:                              logger,
 		userAuthService:                     userAuthService,
@@ -73,7 +77,24 @@ func NewPipelineHistoryRestHandlerImpl(logger *zap.SugaredLogger, userAuthServic
 		prePostCiScriptHistoryService:       prePostCiScriptHistoryService,
 		enforcerUtil:                        enforcerUtil,
 		deployedConfigurationHistoryService: deployedConfigurationHistoryService,
+		pipelineRepository:                  pipelineRepository,
 	}
+}
+
+// checkPipelineBelongsToApp writes a not found response and returns false when pipelineId is not a pipeline of appId.
+func (handler *PipelineHistoryRestHandlerImpl) checkPipelineBelongsToApp(w http.ResponseWriter, pipelineId, appId int) bool {
+	pipeline, err := handler.pipelineRepository.FindByIdEvenIfInactive(pipelineId)
+	if err != nil && !util2.IsErrNoRows(err) {
+		handler.logger.Errorw("error in fetching pipeline", "pipelineId", pipelineId, "err", err)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return false
+	}
+	if util2.IsErrNoRows(err) || pipeline.AppId != appId {
+		handler.logger.Warnw("pipeline does not belong to the requested app", "pipelineId", pipelineId, "appId", appId)
+		common.WriteJsonResp(w, util2.NewResourceNotFoundError("pipeline", strconv.Itoa(pipelineId)), nil, http.StatusNotFound)
+		return false
+	}
+	return true
 }
 
 func (handler *PipelineHistoryRestHandlerImpl) FetchDeployedConfigurationsForWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +132,9 @@ func (handler *PipelineHistoryRestHandlerImpl) FetchDeployedConfigurationsForWor
 		return
 	}
 	//RBAC END
+	if ok := handler.checkPipelineBelongsToApp(w, pipelineId, appId); !ok {
+		return
+	}
 
 	res, err := handler.deployedConfigurationHistoryService.GetDeployedConfigurationByWfrId(r.Context(), pipelineId, wfrId)
 	if err != nil {
@@ -170,6 +194,9 @@ func (handler *PipelineHistoryRestHandlerImpl) FetchDeployedHistoryComponentList
 		return
 	}
 	//RBAC END
+	if ok := handler.checkPipelineBelongsToApp(w, pipelineId, appId); !ok {
+		return
+	}
 
 	res, err := handler.deployedConfigurationHistoryService.GetDeployedHistoryComponentList(pipelineId, baseConfigurationId, historyComponent, historyComponentName)
 	if err != nil {
@@ -227,6 +254,9 @@ func (handler *PipelineHistoryRestHandlerImpl) FetchDeployedHistoryComponentDeta
 		return
 	}
 	//RBAC END
+	if ok := handler.checkPipelineBelongsToApp(w, pipelineId, appId); !ok {
+		return
+	}
 	//checking if user has admin access
 	userHasAdminAccess := handler.enforcer.Enforce(token, casbin.ResourceApplications, casbin.ActionUpdate, resourceName)
 
@@ -272,6 +302,9 @@ func (handler *PipelineHistoryRestHandlerImpl) GetAllDeployedConfigurationHistor
 		return
 	}
 	//RBAC END
+	if ok := handler.checkPipelineBelongsToApp(w, pipelineId, appId); !ok {
+		return
+	}
 	//checking if user has admin access
 	userHasAdminAccess := handler.enforcer.Enforce(token, casbin.ResourceApplications, casbin.ActionUpdate, resourceName)
 	isSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*")
@@ -322,6 +355,9 @@ func (handler *PipelineHistoryRestHandlerImpl) GetAllDeployedConfigurationHistor
 		return
 	}
 	//RBAC END
+	if ok := handler.checkPipelineBelongsToApp(w, pipelineId, appId); !ok {
+		return
+	}
 	isSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*")
 	ctx := r.Context()
 	ctx = util.SetSuperAdminInContext(ctx, isSuperAdmin)

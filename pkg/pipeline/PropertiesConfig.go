@@ -22,6 +22,7 @@ import (
 	errors2 "errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/devtron-labs/devtron/internal/util"
@@ -63,7 +64,7 @@ type PropertiesConfigService interface {
 
 	GetAppIdByChartEnvId(chartEnvId int) (*bean4.EnvConfigOverride, error)
 	GetLatestEnvironmentProperties(appId, environmentId int) (*bean.EnvironmentProperties, error)
-	ResetEnvironmentProperties(id int, userId int32) (bool, error)
+	ResetEnvironmentProperties(id int, appId int, envId int, userId int32) (bool, error)
 	CreateEnvironmentPropertiesWithNamespace(appId int, propertiesRequest *bean.EnvironmentProperties) (*bean.EnvironmentProperties, error)
 
 	FetchEnvProperties(appId, envId, chartRefId int) (*bean4.EnvConfigOverride, error)
@@ -627,10 +628,14 @@ func (impl *PropertiesConfigServiceImpl) GetLatestEnvironmentProperties(appId, e
 	return impl.chartService.GetLatestEnvironmentProperties(appId, environmentId)
 }
 
-func (impl *PropertiesConfigServiceImpl) ResetEnvironmentProperties(id int, userId int32) (bool, error) {
+func (impl *PropertiesConfigServiceImpl) ResetEnvironmentProperties(id int, appId int, envId int, userId int32) (bool, error) {
 	envOverride, err := impl.envConfigOverrideReadService.GetByIdIncludingInactive(id)
 	if err != nil {
 		return false, err
+	}
+	if envOverride.Chart == nil || envOverride.Chart.AppId != appId || envOverride.TargetEnvironment != envId {
+		impl.logger.Warnw("env override does not belong to the requested app and environment", "envOverrideId", id, "appId", appId, "envId", envId)
+		return false, util.NewResourceNotFoundError("environment override", strconv.Itoa(id))
 	}
 	envOverride.EnvOverrideValues = "{}"
 	envOverride.IsOverride = false

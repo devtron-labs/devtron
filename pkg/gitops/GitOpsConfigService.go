@@ -34,6 +34,8 @@ import (
 	"github.com/devtron-labs/devtron/api/bean"
 	apiBean "github.com/devtron-labs/devtron/api/bean/gitOps"
 	"github.com/devtron-labs/devtron/client/argocdServer"
+	"github.com/devtron-labs/devtron/pkg/attributes"
+	attributesBean "github.com/devtron-labs/devtron/pkg/attributes/bean"
 	"github.com/devtron-labs/devtron/client/argocdServer/certificate"
 	config2 "github.com/devtron-labs/devtron/client/argocdServer/config"
 	"github.com/devtron-labs/devtron/client/argocdServer/connection"
@@ -60,6 +62,7 @@ import (
 	"github.com/go-pg/pg"
 	"go.uber.org/zap"
 	k8sError "k8s.io/apimachinery/pkg/api/errors"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -90,6 +93,7 @@ type GitOpsConfigServiceImpl struct {
 	clusterReadService       read.ClusterReadService
 	moduleReadService        moduleRead.ModuleReadService
 	gitCredentialService     git.GitCredentialService
+	attributesService        attributes.AttributesService
 }
 
 func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
@@ -107,8 +111,9 @@ func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
 	argoClientWrapperService argocdServer.ArgoClientWrapperService,
 	clusterReadService read.ClusterReadService,
 	moduleReadService moduleRead.ModuleReadService,
-	gitCredentialService git.GitCredentialService) *GitOpsConfigServiceImpl {
-	return &GitOpsConfigServiceImpl{
+	gitCredentialService git.GitCredentialService,
+	attributesService attributes.AttributesService) *GitOpsConfigServiceImpl {
+	impl := &GitOpsConfigServiceImpl{
 		logger:                   Logger,
 		gitOpsRepository:         gitOpsRepository,
 		K8sUtil:                  K8sUtil,
@@ -126,7 +131,12 @@ func NewGitOpsConfigServiceImpl(Logger *zap.SugaredLogger,
 		clusterReadService:       clusterReadService,
 		moduleReadService:        moduleReadService,
 		gitCredentialService:     gitCredentialService,
+		attributesService:        attributesService,
 	}
+	if argoModule, err := moduleReadService.GetModuleInfoByName(moduleBean.ModuleNameArgoCd); err == nil && argoModule.IsInstalled() {
+		go impl.migrateLegacyRepoCreds()
+	}
+	return impl
 }
 
 func (impl *GitOpsConfigServiceImpl) ValidateAndCreateGitOpsConfig(config *apiBean.GitOpsConfigDto) (apiBean.DetailedErrorGitOpsConfigResponse, error) {
@@ -275,94 +285,206 @@ func (impl *GitOpsConfigServiceImpl) registerGitOpsClientConfig(ctx context.Cont
 			impl.logger.Errorw("error in adding ca cert to argo", "err", err)
 			return nil, err
 		}
+	} else if impl.aCDAuthConfig.UseRepoCredsForNonTLSGitOps {
+		if err := impl.registerRepoCredsForGitOpsConfig(ctx, request); err != nil {
+			return nil, err
+		}
 	} else {
-
-		clusterBean, err := impl.clusterReadService.FindOne(bean2.DefaultCluster)
-		if err != nil {
+		if err := impl.registerGitOpsClientConfigLegacyConfigMap(request); err != nil {
 			return nil, err
-		}
-		cfg := clusterBean.GetClusterConfig()
-
-		client, err := impl.K8sUtil.GetCoreV1Client(cfg)
-		if err != nil {
-			return nil, err
-		}
-		secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
-		statusError, _ := err.(*k8sError.StatusError)
-		if err != nil && statusError.Status().Code != http.StatusNotFound {
-			impl.logger.Errorw("secret not found", "err", err)
-			return nil, err
-		}
-		data := make(map[string][]byte)
-		credentials := impl.gitCredentialService.GetCredentials(request)
-		data[gitOpsBean.USERNAME] = []byte(credentials.Username)
-		data[gitOpsBean.PASSWORD] = []byte(credentials.Token)
-
-		if secret == nil {
-			secret, err = impl.K8sUtil.CreateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, data, impl.aCDAuthConfig.GitOpsSecretName, "", client, nil, nil)
-			if err != nil {
-				impl.logger.Errorw("err on creating secret", "err", err)
-				return nil, err
-			}
-		} else {
-			secret.Data = data
-			secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
-			if err != nil {
-				operationComplete := false
-				retryCount := 0
-				for !operationComplete && retryCount < 3 {
-					retryCount = retryCount + 1
-					secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
-					if err != nil {
-						impl.logger.Errorw("secret not found", "err", err)
-						return nil, err
-					}
-					secret.Data = data
-					secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
-					if err != nil {
-						continue
-					} else {
-						operationComplete = true
-					}
-				}
-			}
-		}
-		err = impl.gitOperationService.UpdateGitHostUrlByProvider(request)
-		if err != nil {
-			return nil, err
-		}
-		operationComplete := false
-		retryCount := 0
-		for !operationComplete && retryCount < 3 {
-			retryCount = retryCount + 1
-
-			cm, err := impl.K8sUtil.GetConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.ACDConfigMapName, client)
-			if err != nil {
-				return nil, err
-			}
-			currentHost := request.Host
-			updatedData := impl.updateData(cm.Data, request, impl.aCDAuthConfig.GitOpsSecretName, currentHost)
-			data := cm.Data
-			if data == nil {
-				data = make(map[string]string, 0)
-			}
-			data["repository.credentials"] = updatedData["repository.credentials"]
-			cm.Data = data
-			_, err = impl.K8sUtil.UpdateConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, cm, client)
-			if err != nil {
-				continue
-			} else {
-				operationComplete = true
-			}
-		}
-		if !operationComplete {
-			return nil, fmt.Errorf("resouce version not matched with config map attempted 3 times")
 		}
 	}
 	if err := impl.registerClustersInArgoCd(ctx); err != nil {
 		return nil, err
 	}
 	return request, nil
+}
+
+// registerRepoCredsForGitOpsConfig stores the GitOps credential template as an ArgoCD-native
+// repo-creds Secret via CreateRepoCreds, instead of the legacy argocd-cm ConfigMap entry.
+// ArgoCD v3 no longer reads argocd-cm for repo config, so this path is required there; it is
+// also safe on v2, which already supports this mechanism for TLS-enabled configs.
+func (impl *GitOpsConfigServiceImpl) registerRepoCredsForGitOpsConfig(ctx context.Context, request *apiBean.GitOpsConfigDto) error {
+	err := impl.gitOperationService.UpdateGitHostUrlByProvider(request)
+	if err != nil {
+		return err
+	}
+	credentials := impl.gitCredentialService.GetCredentials(request)
+	creds := &v1alpha1.RepoCreds{
+		URL:      request.Host,
+		Username: credentials.Username,
+		Password: credentials.Token,
+		Type:     "git",
+	}
+	_, err = impl.argoClientWrapperService.CreateRepoCreds(ctx, &repocreds2.RepoCredsCreateRequest{
+		Creds:  creds,
+		Upsert: true,
+	})
+	if err != nil {
+		impl.logger.Errorw("error in saving repo credential template to argocd", "err", err)
+		return err
+	}
+	return nil
+}
+
+// migrateLegacyRepoCreds is a best-effort backfill gated by UseRepoCredsForNonTLSGitOps, run at
+// most once per install (tracked via the attributes table, not re-run on every startup).
+// registerRepoCredsForGitOpsConfig only ever runs on an explicit save, so a currently-configured,
+// non-TLS provider that hasn't been resaved since this flag was enabled never gets a repo-creds
+// Secret on its own. This backfills it.
+//
+// Unlike the enterprise version of this migration, this does NOT also parse argocd-cm's
+// repository.credentials for orphaned/historical entries. OSS's devtron-gitops-secret has only
+// one fixed username/password pair (no per-config-id numbering) — every entry in that ConfigMap
+// list, however many hosts have been configured over time, points at the same two keys, whose
+// current value is whatever the most recent save overwrote them with. An old entry's credential
+// cannot be recovered; migrating it would silently attach the wrong (current) credential to the
+// wrong (old) host. So only the current-config backfill is safe to run here.
+func (impl *GitOpsConfigServiceImpl) migrateLegacyRepoCreds() {
+	if !impl.aCDAuthConfig.UseRepoCredsForNonTLSGitOps {
+		return
+	}
+	done, err := impl.attributesService.GetByKey(attributesBean.REPO_CREDS_MIGRATION_DONE)
+	if err != nil {
+		impl.logger.Errorw("error checking repo-creds migration marker, skipping this run", "err", err)
+		return
+	}
+	if done != nil && done.Active {
+		return
+	}
+	impl.backfillCurrentGitOpsConfigs(context.Background())
+	if _, err := impl.attributesService.AddAttributes(&attributesBean.AttributesDto{
+		Key:    attributesBean.REPO_CREDS_MIGRATION_DONE,
+		Value:  "true",
+		Active: true,
+		UserId: 1,
+	}); err != nil {
+		impl.logger.Errorw("error recording repo-creds migration as done; will retry on next startup", "err", err)
+	}
+}
+
+// backfillCurrentGitOpsConfigs re-registers every current, non-TLS gitops_config row as a
+// repo-creds Secret. TLS-enabled rows already go through CreateRepoCreds unconditionally on
+// every save, so they're skipped here. Uses GetGitOpsConfigById (not GetAllGitOpsConfig) per
+// row — the list variant deliberately blanks Token for the API response; the single-item
+// variant populates it from the DB model, which registerRepoCredsForGitOpsConfig needs.
+func (impl *GitOpsConfigServiceImpl) backfillCurrentGitOpsConfigs(ctx context.Context) {
+	configs, err := impl.GetAllGitOpsConfig()
+	if err != nil {
+		impl.logger.Errorw("error in fetching gitops configs for repo-creds backfill", "err", err)
+		return
+	}
+	var succeeded, failed int
+	for _, cfg := range configs {
+		if cfg.EnableTLSVerification {
+			continue
+		}
+		fullCfg, err := impl.GetGitOpsConfigById(cfg.Id)
+		if err != nil {
+			impl.logger.Errorw("error fetching gitops config for repo-creds backfill", "id", cfg.Id, "err", err)
+			failed++
+			continue
+		}
+		if err := impl.registerRepoCredsForGitOpsConfig(ctx, fullCfg); err != nil {
+			impl.logger.Errorw("error backfilling repo-creds for gitops config", "id", cfg.Id, "err", err)
+			failed++
+			continue
+		}
+		succeeded++
+	}
+	impl.logger.Infow("repo-creds backfill for current gitops configs complete", "succeeded", succeeded, "failed", failed)
+}
+
+// registerGitOpsClientConfigLegacyConfigMap is the pre-v3 non-TLS credential template path:
+// writes the credential into a shared Secret, then references it from argocd-cm's
+// repository.credentials key. Kept unchanged, callable via UseRepoCredsForNonTLSGitOps=false,
+// for rollback.
+func (impl *GitOpsConfigServiceImpl) registerGitOpsClientConfigLegacyConfigMap(request *apiBean.GitOpsConfigDto) error {
+	clusterBean, err := impl.clusterReadService.FindOne(bean2.DefaultCluster)
+	if err != nil {
+		return err
+	}
+	cfg := clusterBean.GetClusterConfig()
+
+	client, err := impl.K8sUtil.GetCoreV1Client(cfg)
+	if err != nil {
+		return err
+	}
+	credentials := impl.gitCredentialService.GetCredentials(request)
+	data := map[string][]byte{
+		gitOpsBean.USERNAME: []byte(credentials.Username),
+		gitOpsBean.PASSWORD: []byte(credentials.Token),
+	}
+	if err := impl.upsertGitOpsCredentialSecret(client, data); err != nil {
+		return err
+	}
+	if err := impl.gitOperationService.UpdateGitHostUrlByProvider(request); err != nil {
+		return err
+	}
+	return impl.updateRepoCredentialsConfigMap(client, request)
+}
+
+// upsertGitOpsCredentialSecret creates or updates the shared GitOps credential Secret,
+// retrying on write conflicts. Matches prior inline behavior exactly, including that
+// exhausting retries here falls through without an error (pre-existing behavior, preserved).
+func (impl *GitOpsConfigServiceImpl) upsertGitOpsCredentialSecret(client *corev1client.CoreV1Client, data map[string][]byte) error {
+	secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
+	statusError, _ := err.(*k8sError.StatusError)
+	if err != nil && statusError.Status().Code != http.StatusNotFound {
+		impl.logger.Errorw("secret not found", "err", err)
+		return err
+	}
+	if secret == nil {
+		_, err = impl.K8sUtil.CreateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, data, impl.aCDAuthConfig.GitOpsSecretName, "", client, nil, nil)
+		if err != nil {
+			impl.logger.Errorw("err on creating secret", "err", err)
+			return err
+		}
+		return nil
+	}
+	secret.Data = data
+	if _, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client); err == nil {
+		return nil
+	}
+	for retryCount := 0; retryCount < 3; retryCount++ {
+		secret, err = impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
+		if err != nil {
+			impl.logger.Errorw("secret not found", "err", err)
+			return err
+		}
+		secret.Data = data
+		if _, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client); err == nil {
+			return nil
+		}
+	}
+	return nil
+}
+
+// updateRepoCredentialsConfigMap merges this provider's credentials into argocd-cm's
+// repository.credentials key, retrying on write conflicts.
+func (impl *GitOpsConfigServiceImpl) updateRepoCredentialsConfigMap(client *corev1client.CoreV1Client, request *apiBean.GitOpsConfigDto) error {
+	operationComplete := false
+	for retryCount := 0; !operationComplete && retryCount < 3; retryCount++ {
+		cm, err := impl.K8sUtil.GetConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.ACDConfigMapName, client)
+		if err != nil {
+			return err
+		}
+		currentHost := request.Host
+		updatedData := impl.updateData(cm.Data, request, impl.aCDAuthConfig.GitOpsSecretName, currentHost)
+		data := cm.Data
+		if data == nil {
+			data = make(map[string]string, 0)
+		}
+		data["repository.credentials"] = updatedData["repository.credentials"]
+		cm.Data = data
+		if _, err = impl.K8sUtil.UpdateConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, cm, client); err == nil {
+			operationComplete = true
+		}
+	}
+	if !operationComplete {
+		return fmt.Errorf("resouce version not matched with config map attempted 3 times")
+	}
+	return nil
 }
 
 func (impl *GitOpsConfigServiceImpl) registerClustersInArgoCd(ctx context.Context) error {
@@ -567,87 +689,97 @@ func (impl *GitOpsConfigServiceImpl) patchGitOpsClientConfig(model *repository.G
 			return err
 		}
 
+	} else if impl.aCDAuthConfig.UseRepoCredsForNonTLSGitOps {
+		return impl.registerRepoCredsForGitOpsConfig(context.Background(), request)
 	} else {
-		clusterBean, err := impl.clusterReadService.FindOne(bean2.DefaultCluster)
+		return impl.patchGitOpsClientConfigLegacyConfigMap(request)
+	}
+	return nil
+}
+
+// patchGitOpsClientConfigLegacyConfigMap is the pre-v3 non-TLS credential template update path,
+// counterpart to registerGitOpsClientConfigLegacyConfigMap. Kept unchanged, callable via
+// UseRepoCredsForNonTLSGitOps=false, for rollback.
+func (impl *GitOpsConfigServiceImpl) patchGitOpsClientConfigLegacyConfigMap(request *apiBean.GitOpsConfigDto) error {
+	clusterBean, err := impl.clusterReadService.FindOne(bean2.DefaultCluster)
+	if err != nil {
+		return err
+	}
+	cfg := clusterBean.GetClusterConfig()
+
+	client, err := impl.K8sUtil.GetCoreV1Client(cfg)
+	if err != nil {
+		return err
+	}
+
+	secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
+	statusError, _ := err.(*k8sError.StatusError)
+	if err != nil && statusError.Status().Code != http.StatusNotFound {
+		impl.logger.Errorw("secret not found", "err", err)
+		return err
+	}
+	data := make(map[string][]byte)
+	credentials := impl.gitCredentialService.GetCredentials(request)
+	data[gitOpsBean.USERNAME] = []byte(credentials.Username)
+	data[gitOpsBean.PASSWORD] = []byte(credentials.Token)
+
+	if secret == nil {
+		secret, err = impl.K8sUtil.CreateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, data, impl.aCDAuthConfig.GitOpsSecretName, "", client, nil, nil)
 		if err != nil {
+			impl.logger.Errorw("err on creating secret", "err", err)
 			return err
 		}
-		cfg := clusterBean.GetClusterConfig()
-
-		client, err := impl.K8sUtil.GetCoreV1Client(cfg)
+	} else {
+		secret.Data = data
+		secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
 		if err != nil {
-			return err
-		}
-
-		secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
-		statusError, _ := err.(*k8sError.StatusError)
-		if err != nil && statusError.Status().Code != http.StatusNotFound {
-			impl.logger.Errorw("secret not found", "err", err)
-			return err
-		}
-		data := make(map[string][]byte)
-		credentials := impl.gitCredentialService.GetCredentials(request)
-		data[gitOpsBean.USERNAME] = []byte(credentials.Username)
-		data[gitOpsBean.PASSWORD] = []byte(credentials.Token)
-
-		if secret == nil {
-			secret, err = impl.K8sUtil.CreateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, data, impl.aCDAuthConfig.GitOpsSecretName, "", client, nil, nil)
-			if err != nil {
-				impl.logger.Errorw("err on creating secret", "err", err)
-				return err
-			}
-		} else {
-			secret.Data = data
-			secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
-			if err != nil {
-				operationComplete := false
-				retryCount := 0
-				for !operationComplete && retryCount < 3 {
-					retryCount = retryCount + 1
-					secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
-					if err != nil {
-						impl.logger.Errorw("secret not found", "err", err)
-						return err
-					}
-					secret.Data = data
-					secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
-					if err != nil {
-						continue
-					} else {
-						operationComplete = true
-					}
+			operationComplete := false
+			retryCount := 0
+			for !operationComplete && retryCount < 3 {
+				retryCount = retryCount + 1
+				secret, err := impl.K8sUtil.GetSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.GitOpsSecretName, client)
+				if err != nil {
+					impl.logger.Errorw("secret not found", "err", err)
+					return err
 				}
-
+				secret.Data = data
+				secret, err = impl.K8sUtil.UpdateSecret(impl.aCDAuthConfig.ACDConfigMapNamespace, secret, client)
+				if err != nil {
+					continue
+				} else {
+					operationComplete = true
+				}
 			}
+
 		}
-		err = impl.gitOperationService.UpdateGitHostUrlByProvider(request)
+	}
+	err = impl.gitOperationService.UpdateGitHostUrlByProvider(request)
+	if err != nil {
+		return err
+	}
+	operationComplete := false
+	retryCount := 0
+	for !operationComplete && retryCount < 3 {
+		retryCount = retryCount + 1
+
+		cm, err := impl.K8sUtil.GetConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.ACDConfigMapName, client)
 		if err != nil {
 			return err
 		}
-		operationComplete := false
-		retryCount := 0
-		for !operationComplete && retryCount < 3 {
-			retryCount = retryCount + 1
-
-			cm, err := impl.K8sUtil.GetConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, impl.aCDAuthConfig.ACDConfigMapName, client)
-			if err != nil {
-				return err
-			}
-			currentHost := request.Host
-			updatedData := impl.updateData(cm.Data, request, impl.aCDAuthConfig.GitOpsSecretName, currentHost)
-			data := cm.Data
-			data["repository.credentials"] = updatedData["repository.credentials"]
-			cm.Data = data
-			_, err = impl.K8sUtil.UpdateConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, cm, client)
-			if err != nil {
-				continue
-			} else {
-				operationComplete = true
-			}
+		currentHost := request.Host
+		updatedData := impl.updateData(cm.Data, request, impl.aCDAuthConfig.GitOpsSecretName, currentHost)
+		data := cm.Data
+		data["repository.credentials"] = updatedData["repository.credentials"]
+		cm.Data = data
+		_, err = impl.K8sUtil.UpdateConfigMap(impl.aCDAuthConfig.ACDConfigMapNamespace, cm, client)
+		if err != nil {
+			continue
+		} else {
+			operationComplete = true
 		}
-		if !operationComplete {
-			return fmt.Errorf("resouce version not matched with config map attempted 3 times")
-		}
+	}
+	if !operationComplete {
+		return fmt.Errorf("resouce version not matched with config map attempted 3 times")
 	}
 	return nil
 }

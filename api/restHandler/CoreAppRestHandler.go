@@ -945,7 +945,7 @@ func (handler CoreAppRestHandlerImpl) buildAppGlobalSecrets(appId int) ([]*appBe
 	if secretData != nil && len(secretData.ConfigData) > 0 {
 
 		for _, secretConfig := range secretData.ConfigData {
-			secretDataWithData, err := handler.configMapService.CSGlobalFetchForEdit(secretConfig.Name, secretData.Id)
+			secretDataWithData, err := handler.configMapService.CSGlobalFetchForEdit(secretConfig.Name, secretData.Id, appId)
 			if err != nil {
 				handler.logger.Errorw("service err, CSGlobalFetch-CSGlobalFetchForEdit in GetAppAllDetail", "err", err, "appId", appId)
 				return nil, err, http.StatusInternalServerError
