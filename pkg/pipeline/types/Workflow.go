@@ -749,6 +749,7 @@ type WorkflowResponse struct {
 	Artifact               string                                 `json:"artifact"`
 	TriggeredByEmail       string                                 `json:"triggeredByEmail"`
 	Stage                  string                                 `json:"stage"`
+	DeploymentTriggerType  bean.DeploymentTriggerType             `json:"deploymentTriggerType,omitempty"`
 	ArtifactId             int                                    `json:"artifactId"`
 	IsArtifactUploaded     bool                                   `json:"isArtifactUploaded"`
 	IsVirtualEnvironment   bool                                   `json:"isVirtualEnvironment"`

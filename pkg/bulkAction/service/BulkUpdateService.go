@@ -1326,7 +1326,8 @@ func (impl BulkUpdateServiceImpl) BulkUnHibernate(ctx context.Context, request *
 		}
 		deploymentHistory := deploymentTypeMap[pipeline.Id]
 		if deploymentHistory.DeploymentType == models.DEPLOYMENTTYPE_START ||
-			deploymentHistory.DeploymentType == models.DEPLOYMENTTYPE_DEPLOY {
+			deploymentHistory.DeploymentType == models.DEPLOYMENTTYPE_DEPLOY ||
+			deploymentHistory.DeploymentType == models.DEPLOYMENTTYPE_ROLLBACK {
 			impl.logger.Infow("application already UnHibernated", "app_id", pipeline.AppId)
 			pipelineResponse := response[appKey]
 			pipelineResponse[pipelineKey] = false

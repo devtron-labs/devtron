@@ -38,4 +38,6 @@ type CdWorkflowWithArtifact struct {
 	ImageComment           *repository.ImageComment               `json:"imageComment"`
 	RefCdWorkflowRunnerId  int                                    `json:"referenceCdWorkflowRunnerId"`
 	WorkflowExecutionStage map[string][]*bean2.WorkflowStageDto   `json:"workflowExecutionStages"`
+	// DeploymentTriggerType is set only for DEPLOY stage runners: DEPLOY | ROLLBACK | HIBERNATE | UNHIBERNATE
+	DeploymentTriggerType DeploymentTriggerType `json:"deploymentTriggerType,omitempty"`
 }
