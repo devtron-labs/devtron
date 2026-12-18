@@ -43,6 +43,7 @@ import (
 	"github.com/devtron-labs/common-lib/utils/k8s"
 	"github.com/devtron-labs/devtron/api/bean"
 	"github.com/devtron-labs/devtron/internal/sql/repository"
+	"github.com/devtron-labs/devtron/internal/sql/repository/chartConfig"
 	"github.com/devtron-labs/devtron/internal/sql/repository/pipelineConfig"
 	"github.com/devtron-labs/devtron/internal/util"
 	"github.com/devtron-labs/devtron/pkg/auth/user"
@@ -95,6 +96,7 @@ type CdHandlerImpl struct {
 	WorkflowStatusLatestService  workflowStatusLatest.WorkflowStatusLatestService
 	pipelineStageRepository      repository2.PipelineStageRepository
 	cdWorkflowRunnerReadService  read.CdWorkflowRunnerReadService
+	pipelineOverrideRepository   chartConfig.PipelineOverrideRepository
 }
 
 func NewCdHandlerImpl(Logger *zap.SugaredLogger, userService user.UserService,
@@ -112,6 +114,7 @@ func NewCdHandlerImpl(Logger *zap.SugaredLogger, userService user.UserService,
 	WorkflowStatusLatestService workflowStatusLatest.WorkflowStatusLatestService,
 	pipelineStageRepository repository2.PipelineStageRepository,
 	cdWorkflowRunnerReadService read.CdWorkflowRunnerReadService,
+	pipelineOverrideRepository chartConfig.PipelineOverrideRepository,
 ) *CdHandlerImpl {
 	cdh := &CdHandlerImpl{
 		Logger:                       Logger,
@@ -133,6 +136,7 @@ func NewCdHandlerImpl(Logger *zap.SugaredLogger, userService user.UserService,
 		WorkflowStatusLatestService:  WorkflowStatusLatestService,
 		pipelineStageRepository:      pipelineStageRepository,
 		cdWorkflowRunnerReadService:  cdWorkflowRunnerReadService,
+		pipelineOverrideRepository:   pipelineOverrideRepository,
 	}
 	config, err := types.GetCdConfig()
 	if err != nil {
@@ -262,13 +266,20 @@ func (impl *CdHandlerImpl) GetCdBuildHistory(appId int, environmentId int, pipel
 		if err != nil && err != pg.ErrNoRows {
 			return cdWorkflowArtifact, err
 		}
-		cdWorkflowArtifact = impl.converterWFRList(wfrList)
+		cdWorkflowArtifact, err = impl.withDeploymentTriggerTypes(impl.converterWFRList(wfrList))
+		if err != nil {
+			return cdWorkflowArtifact, err
+		}
 	} else {
 		wfrList, err := impl.cdWorkflowRepository.FindCdWorkflowMetaByPipelineId(pipelineId, offset, size)
 		if err != nil && err != pg.ErrNoRows {
 			return cdWorkflowArtifact, err
 		}
-		cdWorkflowArtifact = impl.converterWFRList(wfrList)
+		var triggerTypeErr error
+		cdWorkflowArtifact, triggerTypeErr = impl.withDeploymentTriggerTypes(impl.converterWFRList(wfrList))
+		if triggerTypeErr != nil {
+			return cdWorkflowArtifact, triggerTypeErr
+		}
 		if err == pg.ErrNoRows || wfrList == nil {
 			return cdWorkflowArtifact, nil
 		}
@@ -407,7 +418,11 @@ func (impl *CdHandlerImpl) FetchCdWorkflowDetails(appId int, environmentId int, 
 	} else if err == pg.ErrNoRows {
 		return types.WorkflowResponse{}, nil
 	}
-	workflow := impl.converterWFR(*workflowR)
+	workflows, err := impl.withDeploymentTriggerTypes([]pipelineBean.CdWorkflowWithArtifact{impl.converterWFR(*workflowR)})
+	if err != nil {
+		return types.WorkflowResponse{}, err
+	}
+	workflow := workflows[0]
 
 	if workflowR.WorkflowType == bean.CD_WORKFLOW_TYPE_PRE || workflowR.WorkflowType == bean.CD_WORKFLOW_TYPE_POST {
 		//get execution stage data
@@ -489,6 +504,7 @@ func (impl *CdHandlerImpl) FetchCdWorkflowDetails(appId int, environmentId int, 
 		TriggeredByEmail:       triggeredByUserEmailId,
 		Artifact:               workflow.Image,
 		Stage:                  workflow.WorkflowType,
+		DeploymentTriggerType:  workflow.DeploymentTriggerType,
 		GitTriggers:            gitTriggers,
 		BlobStorageEnabled:     workflow.BlobStorageEnabled,
 		IsVirtualEnvironment:   workflowR.CdWorkflow.Pipeline.Environment.IsVirtualEnvironment,

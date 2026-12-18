@@ -78,6 +78,10 @@ type PipelineOverrideRepository interface {
 	GetLatestReleaseDeploymentType(pipelineIds []int) ([]*PipelineOverride, error)
 	FindLatestByAppIdAndEnvId(appId, environmentId int, deploymentAppType string) (pipelineOverrides *PipelineOverride, err error)
 	FindLatestByCdWorkflowId(cdWorkflowId int) (pipelineOverride *PipelineOverride, err error)
+	// GetLatestDeploymentTypeByCdWorkflowIds returns, for each given cd_workflow_id, its latest override row
+	// with only id, cd_workflow_id and deployment_type populated.
+	// pipelineIds narrows the scan using the pipeline_id index (cd_workflow_id is not indexed).
+	GetLatestDeploymentTypeByCdWorkflowIds(pipelineIds []int, cdWorkflowIds []int) ([]*PipelineOverride, error)
 }
 
 type PipelineOverrideRepositoryImpl struct {
@@ -332,4 +336,17 @@ func (impl PipelineOverrideRepositoryImpl) FindLatestByCdWorkflowId(cdWorkflowId
 		Order("id DESC").Limit(1).
 		Select()
 	return &override, err
+}
+
+func (impl PipelineOverrideRepositoryImpl) GetLatestDeploymentTypeByCdWorkflowIds(pipelineIds []int, cdWorkflowIds []int) ([]*PipelineOverride, error) {
+	var overrides []*PipelineOverride
+	if len(pipelineIds) == 0 || len(cdWorkflowIds) == 0 {
+		return overrides, nil
+	}
+	query := "SELECT DISTINCT ON (pco.cd_workflow_id) pco.id, pco.cd_workflow_id, pco.deployment_type" +
+		" FROM pipeline_config_override pco" +
+		" WHERE pco.pipeline_id IN (?) AND pco.cd_workflow_id IN (?)" +
+		" ORDER BY pco.cd_workflow_id, pco.id DESC"
+	_, err := impl.dbConnection.Query(&overrides, query, pg.In(pipelineIds), pg.In(cdWorkflowIds))
+	return overrides, err
 }

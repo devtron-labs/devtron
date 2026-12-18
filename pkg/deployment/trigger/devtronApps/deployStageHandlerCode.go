@@ -245,9 +245,8 @@ func (impl *HandlerServiceImpl) ManualCdTrigger(triggerContext bean.TriggerConte
 			return 0, "", nil, err
 		}
 	case bean3.CD_WORKFLOW_TYPE_DEPLOY:
-		if overrideRequest.DeploymentType == models.DEPLOYMENTTYPE_UNKNOWN {
-			overrideRequest.DeploymentType = models.DEPLOYMENTTYPE_DEPLOY
-		}
+		// persisted in pipeline_config_override and user_deployment_request; surfaced as trigger type in deployment history
+		overrideRequest.DeploymentType = overrideRequest.ResolveDeploymentType()
 
 		cdWf, err := impl.cdWorkflowRepository.FindByWorkflowIdAndRunnerType(ctx, overrideRequest.CdWorkflowId, bean3.CD_WORKFLOW_TYPE_PRE)
 		if err != nil && !util.IsErrNoRows(err) {
