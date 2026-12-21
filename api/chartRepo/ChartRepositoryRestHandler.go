@@ -77,10 +77,24 @@ func NewChartRepositoryRestHandlerImpl(Logger *zap.SugaredLogger, userAuthServic
 	}
 }
 
+// hasChartRepoReadAccess checks the global update permission needed to read chart repository details, which include credentials.
+// It writes 403 and returns false when the user does not have it.
+func (handler *ChartRepositoryRestHandlerImpl) hasChartRepoReadAccess(w http.ResponseWriter, r *http.Request) bool {
+	token := r.Header.Get("token")
+	if ok := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionUpdate, "*"); !ok {
+		common.WriteJsonResp(w, errors.New("unauthorized"), nil, http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
 func (handler *ChartRepositoryRestHandlerImpl) GetChartRepoById(w http.ResponseWriter, r *http.Request) {
 	userId, err := handler.userAuthService.GetLoggedInUser(r)
 	if userId == 0 || err != nil {
 		common.HandleUnauthorized(w, r)
+		return
+	}
+	if !handler.hasChartRepoReadAccess(w, r) {
 		return
 	}
 
@@ -105,6 +119,9 @@ func (handler *ChartRepositoryRestHandlerImpl) GetChartRepoList(w http.ResponseW
 	userId, err := handler.userAuthService.GetLoggedInUser(r)
 	if userId == 0 || err != nil {
 		common.WriteJsonResp(w, err, nil, http.StatusUnauthorized)
+		return
+	}
+	if !handler.hasChartRepoReadAccess(w, r) {
 		return
 	}
 	handler.Logger.Infow("request payload, GetChartRepoList, app store")
