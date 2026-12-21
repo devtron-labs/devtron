@@ -96,7 +96,9 @@ data:
 {{- end }}
   SERVICE_NAME: athena-api-service
   SERVICE_PLATFORM: local
-  SERVICE_VERSION: 0.2.0
+  {{- if not (hasKey (.configs | default dict) "SERVICE_VERSION") }}
+  SERVICE_VERSION: {{ include "devtron.athenaVersion" . | quote }}
+  {{- end }}
 kind: ConfigMap
 metadata:
   labels:
