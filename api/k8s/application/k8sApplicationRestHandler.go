@@ -1127,12 +1127,13 @@ func (handler *K8sApplicationRestHandlerImpl) DeleteEphemeralContainer(w http.Re
 
 }
 
+// handleEphemeralRBAC returns nil when the request is rejected; the error response is already written.
 func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, namespace string, w http.ResponseWriter, r *http.Request) *bean3.ResourceRequestBean {
 	token := r.Header.Get("token")
 	_, resourceRequestBean, err := handler.k8sApplicationService.ValidateTerminalRequestQuery(r)
 	if err != nil {
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
-		return resourceRequestBean
+		return nil
 	}
 	if resourceRequestBean.AppIdentifier != nil {
 		// RBAC enforcer applying For Helm App
@@ -1141,7 +1142,7 @@ func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, names
 
 		if !ok {
 			common.WriteJsonResp(w, errors2.New("unauthorized"), nil, http.StatusForbidden)
-			return resourceRequestBean
+			return nil
 		}
 		//RBAC enforcer Ends
 	} else if resourceRequestBean.DevtronAppIdentifier != nil {
@@ -1149,7 +1150,7 @@ func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, names
 		envObject := handler.enforcerUtil.GetEnvRBACNameByAppId(resourceRequestBean.DevtronAppIdentifier.AppId, resourceRequestBean.DevtronAppIdentifier.EnvId)
 		if !handler.enforcer.Enforce(token, casbin.ResourceEnvironment, casbin.ActionUpdate, envObject) {
 			common.WriteJsonResp(w, errors2.New("unauthorized"), nil, http.StatusForbidden)
-			return resourceRequestBean
+			return nil
 		}
 		//RBAC enforcer Ends
 	} else if resourceRequestBean.ExternalFluxAppIdentifier != nil {
@@ -1158,7 +1159,7 @@ func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, names
 			resourceRequestBean.ExternalFluxAppIdentifier.Namespace, resourceRequestBean.ExternalFluxAppIdentifier.Name)
 		if len(rbacObject) == 0 || !handler.enforcer.Enforce(token, casbin.ResourceFluxApp, casbin.ActionUpdate, rbacObject) {
 			common.WriteJsonResp(w, errors2.New("unauthorized"), nil, http.StatusForbidden)
-			return resourceRequestBean
+			return nil
 		}
 		//RBAC enforcer ends here
 	} else if resourceRequestBean.ExternalArgoApplicationName != "" {
@@ -1167,7 +1168,7 @@ func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, names
 			resourceRequestBean.ExternalArgoAppIdentifier.Namespace, resourceRequestBean.ExternalArgoAppIdentifier.AppName)
 		if len(rbacObject) == 0 || !handler.enforcer.Enforce(token, casbin.ResourceArgoApp, casbin.ActionUpdate, rbacObject) {
 			common.WriteJsonResp(w, errors2.New("unauthorized"), nil, http.StatusForbidden)
-			return resourceRequestBean
+			return nil
 		}
 		//RBAC enforcer ends here
 
@@ -1176,12 +1177,12 @@ func (handler *K8sApplicationRestHandlerImpl) handleEphemeralRBAC(podName, names
 		resourceRequestBean.K8sRequest.ResourceIdentifier.Name = podName
 		resourceRequestBean.K8sRequest.ResourceIdentifier.Namespace = namespace
 		if !handler.handleRbac(r, w, *resourceRequestBean, token, casbin.ActionUpdate) {
-			return resourceRequestBean
+			return nil
 		}
 		//RBAC enforcer Ends
 	} else if resourceRequestBean.ClusterId <= 0 {
 		common.WriteJsonResp(w, errors.New("can not create/terminate ephemeral containers as target cluster is not provided"), nil, http.StatusBadRequest)
-		return resourceRequestBean
+		return nil
 	}
 	return resourceRequestBean
 }
