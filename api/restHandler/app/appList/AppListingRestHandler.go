@@ -77,6 +77,7 @@ type AppListingRestHandler interface {
 
 	FetchAppsByEnvironmentV2(w http.ResponseWriter, r *http.Request)
 	FetchOverviewAppsByEnvironment(w http.ResponseWriter, r *http.Request)
+	FetchOverviewAppsByEnvironmentWithFilter(w http.ResponseWriter, r *http.Request)
 
 	//ent
 	FetchAppPolicyConsequences(w http.ResponseWriter, r *http.Request)
@@ -465,9 +466,9 @@ func (handler AppListingRestHandlerImpl) FetchOverviewAppsByEnvironment(w http.R
 		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
 		return
 	}
-	resp.AppCount = len(resp.Apps)
 	// return all if user is super admin
 	if isActionUserSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); isActionUserSuperAdmin {
+		resp.AppCount = len(resp.Apps)
 		common.WriteJsonResp(w, err, resp, http.StatusOK)
 		return
 	}
@@ -497,8 +498,92 @@ func (handler AppListingRestHandlerImpl) FetchOverviewAppsByEnvironment(w http.R
 			resp.Apps = append(resp.Apps, appBean)
 		}
 	}
+	// AppCount is set after the RBAC trim (not before, as it was previously) so that
+	// non-admins see a count that matches the apps they can actually open.
+	resp.AppCount = len(resp.Apps)
 	common.WriteJsonResp(w, err, resp, http.StatusOK)
 
+}
+
+// FetchOverviewAppsByEnvironmentWithFilter is the filtered counterpart of
+// FetchOverviewAppsByEnvironment: POST /app/list/group/{env-id}, body = AppGroupFilterRequest
+// (appStatuses/teams/tagFilters/appIds). The existing unfiltered GET stays untouched for any
+// consumer that hasn't moved to this one.
+func (handler AppListingRestHandlerImpl) FetchOverviewAppsByEnvironmentWithFilter(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	userId, err := handler.userService.GetLoggedInUser(r)
+	if userId == 0 || err != nil {
+		common.HandleUnauthorized(w, r)
+		return
+	}
+	token := r.Header.Get("token")
+	envId, err := strconv.Atoi(vars["env-id"])
+	if err != nil || envId == 0 {
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+
+	var filterRequest app.AppGroupFilterRequest
+	decoder := json.NewDecoder(r.Body)
+	err = decoder.Decode(&filterRequest)
+	if err != nil {
+		handler.logger.Errorw("request err, FetchOverviewAppsByEnvironmentWithFilter", "err", err, "envId", envId)
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+	if err = handler.validator.Struct(filterRequest); err != nil {
+		handler.logger.Errorw("validation err, FetchOverviewAppsByEnvironmentWithFilter", "err", err, "payload", filterRequest)
+		common.HandleValidationErrors(w, r, err)
+		return
+	}
+	if err = handler.appListingService.ValidateTagFilters(filterRequest.TagFilters); err != nil {
+		handler.logger.Errorw("request err, ValidateTagFilters", "err", err, "payload", filterRequest.TagFilters)
+		common.WriteJsonResp(w, err, nil, http.StatusBadRequest)
+		return
+	}
+	filterRequest.TagFilters = handler.appListingService.NormalizeTagFilters(filterRequest.TagFilters)
+
+	resp, err := handler.appListingService.FetchOverviewAppsByEnvironmentWithFilter(envId, filterRequest)
+	if err != nil {
+		handler.logger.Errorw("error in getting filtered apps for app-group overview", "envId", envId, "filter", filterRequest)
+		common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+		return
+	}
+
+	// return all if user is super admin
+	if isActionUserSuperAdmin := handler.enforcer.Enforce(token, casbin.ResourceGlobal, casbin.ActionGet, "*"); isActionUserSuperAdmin {
+		resp.AppCount = len(resp.Apps)
+		common.WriteJsonResp(w, err, resp, http.StatusOK)
+		return
+	}
+
+	// get all the appIds
+	appIds := make([]int, 0)
+	appContainers := resp.Apps
+	for _, appBean := range resp.Apps {
+		appIds = append(appIds, appBean.AppId)
+	}
+
+	// get rbac objects for the appids
+	rbacObjectsWithAppId := handler.enforcerUtil.GetRbacObjectsByAppIds(appIds)
+	rbacObjects := make([]string, len(rbacObjectsWithAppId))
+	itr := 0
+	for _, object := range rbacObjectsWithAppId {
+		rbacObjects[itr] = object
+		itr++
+	}
+	// enforce rbac in batch
+	rbacResult := handler.enforcer.EnforceInBatch(token, casbin.ResourceApplications, casbin.ActionGet, rbacObjects)
+	// filter out rbac passed apps
+	resp.Apps = make([]*AppView.AppEnvironmentContainer, 0)
+	for _, appBean := range appContainers {
+		rbacObject := rbacObjectsWithAppId[appBean.AppId]
+		if rbacResult[rbacObject] {
+			resp.Apps = append(resp.Apps, appBean)
+		}
+	}
+	resp.AppCount = len(resp.Apps)
+	common.WriteJsonResp(w, err, resp, http.StatusOK)
 }
 
 func (handler AppListingRestHandlerImpl) FetchAppDetailsV2(w http.ResponseWriter, r *http.Request) {
