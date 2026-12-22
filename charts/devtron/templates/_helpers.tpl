@@ -116,3 +116,19 @@ securityContext:
 {{ toYaml .global.containerSecurityContext | indent 2 }}
   {{- end }}
 {{- end }}
+
+{{/*
+An Athena component's image tag, which it reports as its version in traces and logs.
+The tag field wins; otherwise the tag in the image name; "unknown" for a digest-only image.
+*/}}
+{{- define "devtron.athenaVersion" -}}
+{{- $version := .tag | default "" -}}
+{{- if not $version -}}
+{{- $name := splitList "@" (.image | default "") | first -}}
+{{- $tag := splitList ":" $name | last -}}
+{{- if and (contains ":" $name) (not (contains "/" $tag)) -}}
+{{- $version = $tag -}}
+{{- end -}}
+{{- end -}}
+{{- $version | default "unknown" -}}
+{{- end -}}
