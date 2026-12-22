@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/devtron-labs/devtron/api/restHandler/common"
+	"github.com/devtron-labs/devtron/internal/sql/repository/helper"
 	"github.com/devtron-labs/devtron/internal/sql/repository/pipelineConfig"
 	"github.com/devtron-labs/devtron/internal/util"
 	"github.com/devtron-labs/devtron/pkg/auth/authorisation/casbin"
@@ -144,4 +145,27 @@ func (handler *PipelineConfigRestHandlerImpl) getQueryParamBool(r *http.Request,
 		}
 	}
 	return paramValue
+}
+
+// isUpdatePipelineRbacEnforced reports whether editing pipeline settings additionally requires
+// applications:updatepipeline (ENFORCE_UPDATE_PIPELINE_RBAC, off by default).
+func (handler *PipelineConfigRestHandlerImpl) isUpdatePipelineRbacEnforced() bool {
+	return handler.pipelineRestHandlerEnvConfig != nil && handler.pipelineRestHandlerEnvConfig.EnforceUpdatePipelineRbac
+}
+
+// hasPipelineUpdateAccess checks applications:updatepipeline for editing an existing CI/CD pipeline of a devtron
+// app. It is additive to the caller's existing checks: it passes when the flag is off and for job apps, which are
+// governed by the jobs resource.
+func (handler *PipelineConfigRestHandlerImpl) hasPipelineUpdateAccess(token string, app *bean.CreateAppDTO) bool {
+	if !handler.isUpdatePipelineRbacEnforced() {
+		return true
+	}
+	if app == nil {
+		return false
+	}
+	if app.AppType == helper.Job {
+		return true
+	}
+	resourceName := handler.enforcerUtil.GetAppRBACName(app.AppName)
+	return handler.enforcer.Enforce(token, casbin.ResourceApplications, casbin.ActionUpdatePipeline, resourceName)
 }
