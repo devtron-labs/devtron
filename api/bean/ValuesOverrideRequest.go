@@ -94,6 +94,26 @@ type ValuesOverrideRequest struct {
 	Image                                 string                      `json:"-"`
 }
 
+// IsRollbackTrigger reports whether this request redeploys a previous cd workflow runner
+// (i.e. the user triggered a rollback from the deployment history).
+func (r *ValuesOverrideRequest) IsRollbackTrigger() bool {
+	return r.IsRollbackDeployment &&
+		r.DeploymentWithConfig == DEPLOYMENT_CONFIG_TYPE_SPECIFIC_TRIGGER &&
+		r.WfrIdForDeploymentWithSpecificTrigger > 0
+}
+
+// ResolveDeploymentType returns the deployment type to persist for a DEPLOY stage trigger.
+// An explicitly set type (e.g. hibernate / un-hibernate) is kept as is.
+func (r *ValuesOverrideRequest) ResolveDeploymentType() models.DeploymentType {
+	if r.DeploymentType != models.DEPLOYMENTTYPE_UNKNOWN {
+		return r.DeploymentType
+	}
+	if r.IsRollbackTrigger() {
+		return models.DEPLOYMENTTYPE_ROLLBACK
+	}
+	return models.DEPLOYMENTTYPE_DEPLOY
+}
+
 type BulkCdDeployEvent struct {
 	ValuesOverrideRequest *ValuesOverrideRequest `json:"valuesOverrideRequest"`
 	UserId                int32                  `json:"userId"`

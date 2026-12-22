@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"github.com/aws/aws-sdk-go/service/autoscaling"
 	"github.com/devtron-labs/devtron/api/bean"
-	"github.com/devtron-labs/devtron/internal/sql/models"
 	chartRepoRepository "github.com/devtron-labs/devtron/pkg/chartRepo/repository"
 	bean3 "github.com/devtron-labs/devtron/pkg/deployment/manifest/bean"
 	bean4 "github.com/devtron-labs/devtron/pkg/deployment/manifest/deploymentTemplate/bean"
@@ -42,9 +41,7 @@ func IsNotFoundErr(err error) bool {
 }
 
 func ResolveDeploymentTypeAndUpdate(overrideRequest *bean.ValuesOverrideRequest) {
-	if overrideRequest.DeploymentType == models.DEPLOYMENTTYPE_UNKNOWN {
-		overrideRequest.DeploymentType = models.DEPLOYMENTTYPE_DEPLOY
-	}
+	overrideRequest.DeploymentType = overrideRequest.ResolveDeploymentType()
 	if len(overrideRequest.DeploymentWithConfig) == 0 {
 		overrideRequest.DeploymentWithConfig = bean.DEPLOYMENT_CONFIG_TYPE_LAST_SAVED
 	}
