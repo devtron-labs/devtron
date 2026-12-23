@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/devtron-labs/common-lib/utils"
 	"github.com/devtron-labs/devtron/api/helm-app/gRPC"
@@ -438,7 +439,13 @@ func (impl *K8sApplicationServiceImpl) GetPodLogs(ctx context.Context, request *
 		impl.logger.Errorw("error in getting rest config by clusterId", "err", err, "clusterId", clusterId, "")
 		return nil, err
 	}
-	resp, err := impl.K8sUtil.GetPodLogs(ctx, restConfig, resourceIdentifier.Name, resourceIdentifier.Namespace, podLogsRequest.SinceTime, podLogsRequest.TailLines, podLogsRequest.SinceSeconds, podLogsRequest.Follow, podLogsRequest.ContainerName, podLogsRequest.IsPrevContainerLogsEnabled)
+	// kubernetes rejects a request that has both sinceTime and sinceSeconds. A reconnecting log stream has both:
+	// sinceSeconds is still in the url and sinceTime comes from the Last-Event-ID header, so sinceTime wins.
+	sinceSeconds := podLogsRequest.SinceSeconds
+	if !podLogsRequest.SinceTime.Time.Equal(time.Unix(0, 0)) {
+		sinceSeconds = 0
+	}
+	resp, err := impl.K8sUtil.GetPodLogs(ctx, restConfig, resourceIdentifier.Name, resourceIdentifier.Namespace, podLogsRequest.SinceTime, podLogsRequest.TailLines, sinceSeconds, podLogsRequest.Follow, podLogsRequest.ContainerName, podLogsRequest.IsPrevContainerLogsEnabled)
 	if err != nil {
 		impl.logger.Errorw("error in getting pod logs", "err", err, "clusterId", clusterId)
 		return nil, err
