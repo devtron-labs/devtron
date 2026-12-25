@@ -1,0 +1,59 @@
+name: Validate Migration Number
+
+# Runs on every pull request into develop/main so it can be marked as a
+# required status check. Deliberately has no `paths:` filter -- a required
+# check that is skipped stays pending forever and blocks the merge.
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      # Retargeting a PR fires `edited`. Without it a PR moved onto
+      # develop/main would never run this required check, and one moved
+      # between them would keep a verdict from the wrong baseline.
+      - edited
+    branches:
+      - 'main'
+      - 'develop'
+
+jobs:
+  validate-migration-number:
+    name: Validate migration number
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch protected branches
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --prune origin \
+            "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          # The other protected branch is used to recognise sync / back-merge
+          # PRs, whose migrations were already ordered when they first landed.
+          for ref in main develop; do
+            if [ "$ref" != "$BASE_REF" ]; then
+              git fetch --no-tags origin \
+                "+refs/heads/${ref}:refs/remotes/origin/${ref}" || true
+            fi
+          done
+
+      - name: Validate migration numbers
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          EXEMPT=""
+          for ref in main develop; do
+            if [ "$ref" != "$BASE_REF" ] \
+               && git rev-parse --verify -q "origin/${ref}" >/dev/null; then
+              EXEMPT="$EXEMPT --exempt-ref origin/${ref}"
+            fi
+          done
+          python3 .github/scripts/validate_migration_numbers.py \
+            --base-ref "origin/${BASE_REF}" \
+            --dir scripts/sql $EXEMPT
