@@ -1152,6 +1152,7 @@ func (handler *PipelineConfigRestHandlerImpl) GetArtifactsByCDPipeline(w http.Re
 	if len(search) != 0 {
 		searchString = search
 	}
+	releaseTag := r.URL.Query().Get("releaseTag")
 
 	offset := 0
 	limit := 10
@@ -1202,6 +1203,16 @@ func (handler *PipelineConfigRestHandlerImpl) GetArtifactsByCDPipeline(w http.Re
 		Limit:        limit,
 		Offset:       offset,
 		SearchString: searchString,
+		AppId:        pipeline.AppId,
+	}
+	if len(releaseTag) != 0 {
+		releaseOrImageTagMatch, err := handler.imageTaggingReadService.ResolveReleaseOrImageTagMatch(pipeline.AppId, releaseTag)
+		if err != nil {
+			handler.Logger.Errorw("service err, GetArtifactsByCDPipeline - resolving release/image tag match", "cdPipelineId", cdPipelineId, "releaseTag", releaseTag, "err", err)
+			common.WriteJsonResp(w, err, nil, http.StatusInternalServerError)
+			return
+		}
+		artifactsListFilterOptions.ReleaseOrImageTagMatch = releaseOrImageTagMatch
 	}
 
 	// RetrieveArtifactsByCDPipeline is deprecated and method is removed from code

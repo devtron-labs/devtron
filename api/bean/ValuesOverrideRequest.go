@@ -137,4 +137,22 @@ type ArtifactsListFilterOptions struct {
 
 	// UseLinkedCiOrder lists a linked CI pipeline's images by the source build they copy
 	UseLinkedCiOrder bool
+
+	// AppId is the owning app of PipelineId. Required to scope ReleaseOrImageTagMatch
+	// correctly - release_tags is keyed by (app_id, tag_name), so the same tag name can
+	// exist under a different app.
+	AppId int
+
+	// ReleaseOrImageTagMatch, when non-nil, resolves a single artifact by exact release
+	// tag, falling back to exact image tag only if no release tag with this name exists
+	// for the app. Never both - decided once up front via ImageTaggingReadService.
+	// ResolveReleaseOrImageTagMatch, not expressed as an OR in the query.
+	ReleaseOrImageTagMatch *ReleaseOrImageTagMatch
+}
+
+// ReleaseOrImageTagMatch pins down, before any query is built, whether a typed search
+// value should match an artifact by its exact release tag or by its exact image tag.
+type ReleaseOrImageTagMatch struct {
+	IsReleaseTag bool
+	Value        string
 }

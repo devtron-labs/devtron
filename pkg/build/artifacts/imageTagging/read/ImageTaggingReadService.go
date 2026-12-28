@@ -18,6 +18,9 @@ package read
 
 import (
 	"errors"
+	"strings"
+
+	bean "github.com/devtron-labs/devtron/api/bean"
 	"github.com/caarlos0/env"
 	repository "github.com/devtron-labs/devtron/internal/sql/repository/imageTagging"
 	"github.com/go-pg/pg"
@@ -31,6 +34,15 @@ type ImageTaggingReadService interface {
 	GetTagNamesByArtifactId(artifactId int) ([]string, error)
 	// GetUniqueTagsByAppId gets all the unique tag names for the given appId
 	GetUniqueTagsByAppId(appId int) ([]string, error)
+	// ResolveReleaseOrImageTagMatch decides whether a typed search value should match
+	// as a release tag (exact, if an active - non-deleted - release tag with this name
+	// exists for the app) or fall back to an image tag match. Never both; release tags
+	// already guarantee at most one artifact per app via the (app_id, tag_name) unique
+	// index, so this is decided once up front rather than as an OR in the query.
+	ResolveReleaseOrImageTagMatch(appId int, value string) (*bean.ReleaseOrImageTagMatch, error)
+	// ArtifactHasActiveReleaseTag reports whether this specific artifact carries a
+	// non-deleted release tag with this exact (already-normalized) name.
+	ArtifactHasActiveReleaseTag(artifactId int, appId int, tagName string) (bool, error)
 }
 
 type ImageTaggingReadServiceImpl struct {
@@ -83,4 +95,30 @@ func (impl *ImageTaggingReadServiceImpl) GetUniqueTagsByAppId(appId int) ([]stri
 		uniqueTags[i] = tag.TagName
 	}
 	return uniqueTags, nil
+}
+
+func (impl *ImageTaggingReadServiceImpl) ResolveReleaseOrImageTagMatch(appId int, value string) (*bean.ReleaseOrImageTagMatch, error) {
+	// tags are always lowercased on save (CreateOrUpdateImageTagging) - lowercase the
+	// search value too, so `V1.2` finds a tag saved as `v1.2`, without needing ILIKE.
+	normalizedValue := strings.ToLower(value)
+	exists, err := impl.imageTaggingRepo.ExistsActiveTagForApp(appId, normalizedValue)
+	if err != nil {
+		impl.logger.Errorw("error in checking for an active release tag", "err", err, "appId", appId, "value", normalizedValue)
+		return nil, err
+	}
+	if exists {
+		return &bean.ReleaseOrImageTagMatch{IsReleaseTag: true, Value: normalizedValue}, nil
+	}
+	// image tags are matched as typed - case-sensitive, consistent with the existing
+	// `search` param behaviour on this same endpoint.
+	return &bean.ReleaseOrImageTagMatch{IsReleaseTag: false, Value: value}, nil
+}
+
+func (impl *ImageTaggingReadServiceImpl) ArtifactHasActiveReleaseTag(artifactId int, appId int, tagName string) (bool, error) {
+	has, err := impl.imageTaggingRepo.ArtifactHasActiveTag(artifactId, appId, tagName)
+	if err != nil {
+		impl.logger.Errorw("error in checking artifact for an active release tag", "err", err, "artifactId", artifactId, "appId", appId, "tagName", tagName)
+		return false, err
+	}
+	return has, nil
 }

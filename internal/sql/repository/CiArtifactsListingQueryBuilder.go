@@ -24,6 +24,25 @@ import (
 
 const EmptyLikeRegex = "%%"
 
+// buildReleaseOrImageTagMatchConditionParams returns a bind-param SQL fragment and its
+// params for matching ArtifactsListFilterOptions.ReleaseOrImageTagMatch. artifactIdColumn/
+// imageColumn let callers pass whatever alias the artifact table has in that query (e.g.
+// "ci_artifact.id" vs "cia.id"). Returns ("", nil) if no match condition is set.
+//
+// The image-tag half isolates the substring after the LAST ':' via regex rather than
+// split_part(image, ':', 2) - a registry host with a port (e.g. host:5000/repo:tag) has
+// more than one colon, and split_part would pick the wrong segment.
+func buildReleaseOrImageTagMatchConditionParams(match *bean.ReleaseOrImageTagMatch, appId int, artifactIdColumn, imageColumn string) (string, []interface{}) {
+	if match == nil {
+		return "", nil
+	}
+	if match.IsReleaseTag {
+		return fmt.Sprintf(" AND EXISTS (SELECT 1 FROM release_tags rt WHERE rt.artifact_id = %s AND rt.app_id = ? AND rt.deleted = false AND rt.tag_name = ?)", artifactIdColumn),
+			[]interface{}{appId, match.Value}
+	}
+	return fmt.Sprintf(" AND substring(%s from '[^:]+$') = ?", imageColumn), []interface{}{match.Value}
+}
+
 // LinkedCiAwareOrderBy sorts newest first; a linked CI pipeline's images follow the source build they copy, not their own row id
 func LinkedCiAwareOrderBy(alias string) string {
 	return fmt.Sprintf("CASE WHEN %[1]s.parent_ci_artifact > 0 AND %[1]s.pipeline_id IN (SELECT id FROM ci_pipeline WHERE ci_pipeline_type = 'LINKED')"+
@@ -32,6 +51,10 @@ func LinkedCiAwareOrderBy(alias string) string {
 
 func BuildQueryForParentTypeCIOrWebhook(listingFilterOpts bean.ArtifactsListFilterOptions) (string, []interface{}) {
 	commonPaginatedQueryPart, commonPaginatedQueryParams := " cia.image LIKE ?", []interface{}{listingFilterOpts.SearchString}
+	if cond, params := buildReleaseOrImageTagMatchConditionParams(listingFilterOpts.ReleaseOrImageTagMatch, listingFilterOpts.AppId, "cia.id", "cia.image"); cond != "" {
+		commonPaginatedQueryPart += cond
+		commonPaginatedQueryParams = append(commonPaginatedQueryParams, params...)
+	}
 	orderByClause := " ORDER BY cia.id DESC"
 	limitOffsetQueryPart, limitOffsetQueryParams := " LIMIT ? OFFSET ?", []interface{}{listingFilterOpts.Limit, listingFilterOpts.Offset}
 	finalQuery := ""
@@ -109,6 +132,10 @@ func BuildQueryForArtifactsForCdStage(listingFilterOptions bean.ArtifactsListFil
 		commonQuery += " AND ci_artifact.id NOT IN (?)"
 		queryParams = append(queryParams, pg.In(listingFilterOptions.ExcludeArtifactIds))
 	}
+	if cond, params := buildReleaseOrImageTagMatchConditionParams(listingFilterOptions.ReleaseOrImageTagMatch, listingFilterOptions.AppId, "ci_artifact.id", "ci_artifact.image"); cond != "" {
+		commonQuery += cond
+		queryParams = append(queryParams, params...)
+	}
 
 	totalCountQuery := "SELECT COUNT(DISTINCT ci_artifact.id) as total_count " + commonQuery
 	selectQuery := "SELECT DISTINCT(ci_artifact.id), (" + totalCountQuery + ") "
@@ -158,6 +185,10 @@ func buildQueryForArtifactsForCdStageV2(listingFilterOptions bean.ArtifactsListF
 	if len(listingFilterOptions.ExcludeArtifactIds) > 0 {
 		whereCondition += " AND ci_artifact.id NOT IN (?)"
 		queryParams = append(queryParams, pg.In(listingFilterOptions.ExcludeArtifactIds))
+	}
+	if cond, params := buildReleaseOrImageTagMatchConditionParams(listingFilterOptions.ReleaseOrImageTagMatch, listingFilterOptions.AppId, "ci_artifact.id", "ci_artifact.image"); cond != "" {
+		whereCondition += cond
+		queryParams = append(queryParams, params...)
 	}
 
 	selectQuery := " SELECT ci_artifact.*, COUNT(id) OVER() AS total_count FROM ci_artifact"
