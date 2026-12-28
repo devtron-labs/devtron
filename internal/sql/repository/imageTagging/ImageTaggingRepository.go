@@ -121,10 +121,13 @@ func (impl *ImageTaggingRepositoryImpl) GetTagsByAppId(appId int) ([]*ImageTag, 
 // fall back to an image tag match - never both, since release tags already
 // guarantee at most one artifact per app via the (app_id, tag_name) unique index.
 func (impl *ImageTaggingRepositoryImpl) ExistsActiveTagForApp(appId int, tagName string) (bool, error) {
+	// "deleted" is a nullable bool with no DB default, and go-pg omits false-valued
+	// fields on insert, so every actively-tagged row has deleted = NULL, not false.
+	// "deleted = false" would never match them - IS NOT TRUE treats NULL as active too.
 	count, err := impl.dbConnection.Model((*ImageTag)(nil)).
 		Where("app_id = ?", appId).
 		Where("tag_name = ?", tagName).
-		Where("deleted = ?", false).
+		Where("deleted IS NOT TRUE").
 		Count()
 	if err != nil {
 		return false, err
@@ -140,7 +143,7 @@ func (impl *ImageTaggingRepositoryImpl) ArtifactHasActiveTag(artifactId int, app
 		Where("artifact_id = ?", artifactId).
 		Where("app_id = ?", appId).
 		Where("tag_name = ?", tagName).
-		Where("deleted = ?", false).
+		Where("deleted IS NOT TRUE").
 		Count()
 	if err != nil {
 		return false, err

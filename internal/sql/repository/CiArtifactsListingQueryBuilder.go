@@ -37,7 +37,10 @@ func buildReleaseOrImageTagMatchConditionParams(match *bean.ReleaseOrImageTagMat
 		return "", nil
 	}
 	if match.IsReleaseTag {
-		return fmt.Sprintf(" AND EXISTS (SELECT 1 FROM release_tags rt WHERE rt.artifact_id = %s AND rt.app_id = ? AND rt.deleted = false AND rt.tag_name = ?)", artifactIdColumn),
+		// release_tags.deleted is a nullable bool with no DB default, and go-pg omits
+		// false-valued fields on insert, so an active tag's row has deleted = NULL, not
+		// false. "= false" would never match it - IS NOT TRUE treats NULL as active too.
+		return fmt.Sprintf(" AND EXISTS (SELECT 1 FROM release_tags rt WHERE rt.artifact_id = %s AND rt.app_id = ? AND rt.deleted IS NOT TRUE AND rt.tag_name = ?)", artifactIdColumn),
 			[]interface{}{appId, match.Value}
 	}
 	return fmt.Sprintf(" AND substring(%s from '[^:]+$') = ?", imageColumn), []interface{}{match.Value}
