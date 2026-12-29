@@ -1,3 +1,4 @@
+{{- if dig "createWorkflowNamespaces" true $.Values.global }}
 {{- if not $.Values.devtronEnterprise.enabled }}
 apiVersion: v1
 kind: Namespace
@@ -40,6 +41,7 @@ metadata:
     "helm.sh/hook": pre-install
     "helm.sh/resource-policy": keep
 ---
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
