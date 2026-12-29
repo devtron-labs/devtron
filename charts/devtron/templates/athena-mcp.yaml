@@ -69,7 +69,9 @@ data:
   REQUIRED_RECOMMENDATION_DATA_COUNT: "10"
   SERVICE_NAME: athena-mcp-engine-service
   SERVICE_PLATFORM: k8s
-  SERVICE_VERSION: 0.2.0
+  {{- if not (hasKey (.configs | default dict) "SERVICE_VERSION") }}
+  SERVICE_VERSION: {{ include "devtron.athenaVersion" . | quote }}
+  {{- end }}
 {{ toYaml $.Values.global.dbConfig | indent 2 }}
 {{- if .configs}}
 {{ toYaml $.Values.devtronEnterprise.athenaMcp.configs | indent 2 }}
