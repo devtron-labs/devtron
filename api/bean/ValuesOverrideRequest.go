@@ -143,23 +143,17 @@ type ArtifactsListFilterOptions struct {
 	// exist under a different app.
 	AppId int
 
-	// ReleaseOrImageTagMatch, when non-nil, resolves a single artifact by exact release
-	// tag, falling back to exact image tag only if no release tag with this name exists
-	// for the app. Never both - decided once up front via ImageTaggingReadService.
-	// ResolveReleaseOrImageTagMatch, not expressed as an OR in the query.
+	// ReleaseOrImageTagMatch, when non-nil, matches an artifact whose active release
+	// tag OR image tag (the substring after the last ':' in ci_artifact.image)
+	// case-insensitively contains Value. Checked as a single OR per candidate row -
+	// contains matching can't guarantee at most one hit the way exact match could
+	// (via the release_tags (app_id, tag_name) unique index), so there's no longer a
+	// one-time decision between the two.
 	ReleaseOrImageTagMatch *ReleaseOrImageTagMatch
 }
 
-// ReleaseOrImageTagMatch pins down, before any query is built, whether a typed search
-// value should match an artifact by its exact release tag or by its exact image tag.
+// ReleaseOrImageTagMatch case-insensitively matches release_tags.tag_name OR the image
+// tag containing Value.
 type ReleaseOrImageTagMatch struct {
-	IsReleaseTag bool
-	Value        string
-	// OriginalValue is the raw, pre-lowercasing user input, set only when IsReleaseTag
-	// is true. A release tag is resolved at the app level, so it can name an artifact
-	// this specific pipeline's workflow never produces, in which case the query
-	// correctly returns zero rows even though the tag genuinely exists. The caller
-	// retries once with this value as an image-tag match, in case this pipeline has
-	// its own artifact literally tagged with the same string.
-	OriginalValue string
+	Value string
 }

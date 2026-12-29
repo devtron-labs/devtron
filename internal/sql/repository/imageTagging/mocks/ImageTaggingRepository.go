@@ -63,27 +63,6 @@ func (_m *ImageTaggingRepository) DeleteReleaseTagInBulk(tx *pg.Tx, imageTags []
 	return r0
 }
 
-// ExistsActiveTagForApp provides a mock function with given fields: appId, tagName
-func (_m *ImageTaggingRepository) ExistsActiveTagForApp(appId int, tagName string) (bool, error) {
-	ret := _m.Called(appId, tagName)
-
-	var r0 bool
-	if rf, ok := ret.Get(0).(func(int, string) bool); ok {
-		r0 = rf(appId, tagName)
-	} else {
-		r0 = ret.Get(0).(bool)
-	}
-
-	var r1 error
-	if rf, ok := ret.Get(1).(func(int, string) error); ok {
-		r1 = rf(appId, tagName)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
 // GetImageComment provides a mock function with given fields: artifactId
 func (_m *ImageTaggingRepository) GetImageComment(artifactId int) (repository.ImageComment, error) {
 	ret := _m.Called(artifactId)

@@ -17,10 +17,20 @@
 package repository
 
 import (
+	"strings"
+	"time"
+
 	"github.com/devtron-labs/devtron/pkg/sql"
 	"github.com/go-pg/pg"
-	"time"
 )
+
+// escapeLikeMetachars escapes '\', '%', and '_' so a user-typed search value is matched
+// as literal text by LIKE/ILIKE rather than as wildcards, before wrapping it with the
+// unescaped '%...%' that expresses "contains".
+func escapeLikeMetachars(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
 
 type ImageTaggingAction int
 
@@ -71,8 +81,7 @@ type ImageTaggingRepository interface {
 	SaveReleaseTagsInBulk(tx *pg.Tx, imageTags []*ImageTag) error
 	SaveImageComment(tx *pg.Tx, imageComment *ImageComment) error
 	GetTagsByAppId(appId int) ([]*ImageTag, error)
-	ExistsActiveTagForApp(appId int, tagName string) (bool, error)
-	ArtifactHasActiveTag(artifactId int, appId int, tagName string) (bool, error)
+	ArtifactHasActiveTag(artifactId int, appId int, value string) (bool, error)
 	GetTagsByArtifactId(artifactId int) ([]*ImageTag, error)
 	GetImageComment(artifactId int) (ImageComment, error)
 	GetImageCommentsByArtifactIds(artifactIds []int) ([]*ImageComment, error)
@@ -115,34 +124,19 @@ func (impl *ImageTaggingRepositoryImpl) GetTagsByAppId(appId int) ([]*ImageTag, 
 	return res, err
 }
 
-// ExistsActiveTagForApp reports whether a non-deleted release tag with this exact
-// name exists for the app. Used to decide, before building the artifact listing
-// query, whether a typed search value should match as a release tag (exact) or
-// fall back to an image tag match - never both, since release tags already
-// guarantee at most one artifact per app via the (app_id, tag_name) unique index.
-func (impl *ImageTaggingRepositoryImpl) ExistsActiveTagForApp(appId int, tagName string) (bool, error) {
-	// "deleted" is a nullable bool with no DB default, and go-pg omits false-valued
-	// fields on insert, so every actively-tagged row has deleted = NULL, not false.
-	// "deleted = false" would never match them - IS NOT TRUE treats NULL as active too.
-	count, err := impl.dbConnection.Model((*ImageTag)(nil)).
-		Where("app_id = ?", appId).
-		Where("tag_name = ?", tagName).
-		Where("deleted IS NOT TRUE").
-		Count()
-	if err != nil {
-		return false, err
-	}
-	return count > 0, nil
-}
-
 // ArtifactHasActiveTag reports whether this specific artifact carries a non-deleted
-// release tag with this exact name. Used for the currently-deployed artifact, which is
-// appended to listing results in Go rather than matched via the SQL query.
-func (impl *ImageTaggingRepositoryImpl) ArtifactHasActiveTag(artifactId int, appId int, tagName string) (bool, error) {
+// release tag whose name case-insensitively contains value. Used for the
+// currently-deployed artifact, which is appended to listing results in Go rather than
+// matched via the SQL query.
+func (impl *ImageTaggingRepositoryImpl) ArtifactHasActiveTag(artifactId int, appId int, value string) (bool, error) {
+	pattern := "%" + escapeLikeMetachars(value) + "%"
 	count, err := impl.dbConnection.Model((*ImageTag)(nil)).
 		Where("artifact_id = ?", artifactId).
 		Where("app_id = ?", appId).
-		Where("tag_name = ?", tagName).
+		Where("tag_name ILIKE ?", pattern).
+		// "deleted" is a nullable bool with no DB default, and go-pg omits
+		// false-valued fields on insert, so an active tag's row has deleted = NULL,
+		// not false. "deleted = false" would never match it.
 		Where("deleted IS NOT TRUE").
 		Count()
 	if err != nil {

@@ -3,7 +3,6 @@
 package mocks
 
 import (
-	bean "github.com/devtron-labs/devtron/api/bean"
 	read "github.com/devtron-labs/devtron/pkg/build/artifacts/imageTagging/read"
 	mock "github.com/stretchr/testify/mock"
 )
@@ -114,36 +113,6 @@ func (_m *ImageTaggingReadService) GetUniqueTagsByAppId(appId int) ([]string, er
 
 	if rf, ok := ret.Get(1).(func(int) error); ok {
 		r1 = rf(appId)
-	} else {
-		r1 = ret.Error(1)
-	}
-
-	return r0, r1
-}
-
-// ResolveReleaseOrImageTagMatch provides a mock function with given fields: appId, value
-func (_m *ImageTaggingReadService) ResolveReleaseOrImageTagMatch(appId int, value string) (*bean.ReleaseOrImageTagMatch, error) {
-	ret := _m.Called(appId, value)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ResolveReleaseOrImageTagMatch")
-	}
-
-	var r0 *bean.ReleaseOrImageTagMatch
-	var r1 error
-	if rf, ok := ret.Get(0).(func(int, string) (*bean.ReleaseOrImageTagMatch, error)); ok {
-		return rf(appId, value)
-	}
-	if rf, ok := ret.Get(0).(func(int, string) *bean.ReleaseOrImageTagMatch); ok {
-		r0 = rf(appId, value)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*bean.ReleaseOrImageTagMatch)
-		}
-	}
-
-	if rf, ok := ret.Get(1).(func(int, string) error); ok {
-		r1 = rf(appId, value)
 	} else {
 		r1 = ret.Error(1)
 	}

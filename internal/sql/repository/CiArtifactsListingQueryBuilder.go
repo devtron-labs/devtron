@@ -18,32 +18,45 @@ package repository
 
 import (
 	"fmt"
+	"strings"
+
 	"github.com/devtron-labs/devtron/api/bean"
 	"github.com/go-pg/pg"
 )
 
 const EmptyLikeRegex = "%%"
 
+// escapeLikeMetachars escapes '\', '%', and '_' so a user-typed search value is matched
+// as literal text by LIKE/ILIKE rather than as wildcards, before wrapping it with the
+// unescaped '%...%' that expresses "contains".
+func escapeLikeMetachars(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
+
 // buildReleaseOrImageTagMatchConditionParams returns a bind-param SQL fragment and its
 // params for matching ArtifactsListFilterOptions.ReleaseOrImageTagMatch. artifactIdColumn/
 // imageColumn let callers pass whatever alias the artifact table has in that query (e.g.
 // "ci_artifact.id" vs "cia.id"). Returns ("", nil) if no match condition is set.
 //
-// The image-tag half isolates the substring after the LAST ':' via regex rather than
-// split_part(image, ':', 2) - a registry host with a port (e.g. host:5000/repo:tag) has
-// more than one colon, and split_part would pick the wrong segment.
+// Matches case-insensitively if the release tag OR the image tag (the substring after
+// the LAST ':', isolated via regex rather than split_part - a registry host with a port
+// e.g. host:5000/repo:tag has more than one colon, and split_part would pick the wrong
+// segment) contains the value. Checked as a single OR per candidate row - contains
+// matching can't guarantee at most one hit the way exact match could, so there's no
+// longer a one-time decision between the two.
 func buildReleaseOrImageTagMatchConditionParams(match *bean.ReleaseOrImageTagMatch, appId int, artifactIdColumn, imageColumn string) (string, []interface{}) {
 	if match == nil {
 		return "", nil
 	}
-	if match.IsReleaseTag {
-		// release_tags.deleted is a nullable bool with no DB default, and go-pg omits
-		// false-valued fields on insert, so an active tag's row has deleted = NULL, not
-		// false. "= false" would never match it - IS NOT TRUE treats NULL as active too.
-		return fmt.Sprintf(" AND EXISTS (SELECT 1 FROM release_tags rt WHERE rt.artifact_id = %s AND rt.app_id = ? AND rt.deleted IS NOT TRUE AND rt.tag_name = ?)", artifactIdColumn),
-			[]interface{}{appId, match.Value}
-	}
-	return fmt.Sprintf(" AND substring(%s from '[^:]+$') = ?", imageColumn), []interface{}{match.Value}
+	pattern := "%" + escapeLikeMetachars(match.Value) + "%"
+	// release_tags.deleted is a nullable bool with no DB default, and go-pg omits
+	// false-valued fields on insert, so an active tag's row has deleted = NULL, not
+	// false. "= false" would never match it - IS NOT TRUE treats NULL as active too.
+	return fmt.Sprintf(
+		" AND (EXISTS (SELECT 1 FROM release_tags rt WHERE rt.artifact_id = %s AND rt.app_id = ? AND rt.deleted IS NOT TRUE AND rt.tag_name ILIKE ?) OR substring(%s from '[^:]+$') ILIKE ?)",
+		artifactIdColumn, imageColumn,
+	), []interface{}{appId, pattern, pattern}
 }
 
 // LinkedCiAwareOrderBy sorts newest first; a linked CI pipeline's images follow the source build they copy, not their own row id

@@ -671,22 +671,6 @@ func (impl *AppArtifactManagerImpl) BuildArtifactsList(listingFilterOpts *bean.A
 		impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
 		return ciArtifacts, 0, "", totalCount, err
 	}
-	if listingFilterOpts.ReleaseOrImageTagMatch != nil && listingFilterOpts.ReleaseOrImageTagMatch.IsReleaseTag && totalCount == 0 {
-		// The release tag is resolved at the app level, so it can name an artifact this
-		// pipeline's own workflow never produces (e.g. a different CI workflow in the
-		// same app). Retry once as an image-tag match on the original input, in case
-		// this pipeline has its own artifact literally tagged the same string, instead
-		// of returning empty just because the release tag itself is unreachable here.
-		listingFilterOpts.ReleaseOrImageTagMatch = &bean.ReleaseOrImageTagMatch{
-			IsReleaseTag: false,
-			Value:        listingFilterOpts.ReleaseOrImageTagMatch.OriginalValue,
-		}
-		ciArtifacts, totalCount, err = fetchArtifacts()
-		if err != nil {
-			impl.logger.Errorw("error in getting ci artifacts (image-tag fallback retry)", "pipelineId", listingFilterOpts.PipelineId, "err", err)
-			return ciArtifacts, 0, "", totalCount, err
-		}
-	}
 
 	//if no artifact deployed skip adding currentRunningArtifactBean in ciArtifacts arr
 	if currentRunningArtifactBean != nil {
@@ -713,16 +697,21 @@ func (impl *AppArtifactManagerImpl) BuildArtifactsList(listingFilterOpts *bean.A
 // runningArtifactMatchesReleaseOrImageTag checks the currently-deployed artifact against
 // a release/image tag match (see bean.ReleaseOrImageTagMatch). This artifact is appended
 // to the result outside the main SQL query (see BuildArtifactsList above), so it needs
-// its own match check here rather than relying on the query's WHERE clause.
+// its own match check here rather than relying on the query's WHERE clause. Matches if
+// either the release tag or the image tag case-insensitively contains match.Value.
 func (impl *AppArtifactManagerImpl) runningArtifactMatchesReleaseOrImageTag(artifact *bean2.CiArtifactBean, appId int, match *bean.ReleaseOrImageTagMatch) (bool, error) {
-	if match.IsReleaseTag {
-		return impl.imageTaggingReadService.ArtifactHasActiveReleaseTag(artifact.Id, appId, match.Value)
+	hasReleaseTag, err := impl.imageTaggingReadService.ArtifactHasActiveReleaseTag(artifact.Id, appId, match.Value)
+	if err != nil {
+		return false, err
+	}
+	if hasReleaseTag {
+		return true, nil
 	}
 	imageTag := artifact.Image
 	if idx := strings.LastIndex(imageTag, ":"); idx != -1 {
 		imageTag = imageTag[idx+1:]
 	}
-	return imageTag == match.Value, nil
+	return strings.Contains(strings.ToLower(imageTag), strings.ToLower(match.Value)), nil
 }
 
 func (impl *AppArtifactManagerImpl) BuildArtifactsForCdStageV2(listingFilterOpts *bean.ArtifactsListFilterOptions) ([]*bean2.CiArtifactBean, int, error) {
