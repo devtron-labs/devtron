@@ -17,10 +17,20 @@
 package repository
 
 import (
+	"strings"
+	"time"
+
 	"github.com/devtron-labs/devtron/pkg/sql"
 	"github.com/go-pg/pg"
-	"time"
 )
+
+// escapeLikeMetachars escapes '\', '%', and '_' so a user-typed search value is matched
+// as literal text by LIKE/ILIKE rather than as wildcards, before wrapping it with the
+// unescaped '%...%' that expresses "contains".
+func escapeLikeMetachars(value string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(value)
+}
 
 type ImageTaggingAction int
 
@@ -71,6 +81,7 @@ type ImageTaggingRepository interface {
 	SaveReleaseTagsInBulk(tx *pg.Tx, imageTags []*ImageTag) error
 	SaveImageComment(tx *pg.Tx, imageComment *ImageComment) error
 	GetTagsByAppId(appId int) ([]*ImageTag, error)
+	ArtifactHasActiveTag(artifactId int, appId int, value string) (bool, error)
 	GetTagsByArtifactId(artifactId int) ([]*ImageTag, error)
 	GetImageComment(artifactId int) (ImageComment, error)
 	GetImageCommentsByArtifactIds(artifactIds []int) ([]*ImageComment, error)
@@ -111,6 +122,27 @@ func (impl *ImageTaggingRepositoryImpl) GetTagsByAppId(appId int) ([]*ImageTag, 
 		Where("app_id=?", appId).
 		Select()
 	return res, err
+}
+
+// ArtifactHasActiveTag reports whether this specific artifact carries a non-deleted
+// release tag whose name case-insensitively contains value. Used for the
+// currently-deployed artifact, which is appended to listing results in Go rather than
+// matched via the SQL query.
+func (impl *ImageTaggingRepositoryImpl) ArtifactHasActiveTag(artifactId int, appId int, value string) (bool, error) {
+	pattern := "%" + escapeLikeMetachars(value) + "%"
+	count, err := impl.dbConnection.Model((*ImageTag)(nil)).
+		Where("artifact_id = ?", artifactId).
+		Where("app_id = ?", appId).
+		Where("tag_name ILIKE ?", pattern).
+		// "deleted" is a nullable bool with no DB default, and go-pg omits
+		// false-valued fields on insert, so an active tag's row has deleted = NULL,
+		// not false. "deleted = false" would never match it.
+		Where("deleted IS NOT TRUE").
+		Count()
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 func (impl *ImageTaggingRepositoryImpl) GetTagsByArtifactId(artifactId int) ([]*ImageTag, error) {

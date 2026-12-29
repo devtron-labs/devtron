@@ -1152,6 +1152,7 @@ func (handler *PipelineConfigRestHandlerImpl) GetArtifactsByCDPipeline(w http.Re
 	if len(search) != 0 {
 		searchString = search
 	}
+	releaseTag := r.URL.Query().Get("releaseTag")
 
 	offset := 0
 	limit := 10
@@ -1202,6 +1203,10 @@ func (handler *PipelineConfigRestHandlerImpl) GetArtifactsByCDPipeline(w http.Re
 		Limit:        limit,
 		Offset:       offset,
 		SearchString: searchString,
+		AppId:        pipeline.AppId,
+	}
+	if len(releaseTag) != 0 {
+		artifactsListFilterOptions.ReleaseOrImageTagMatch = &bean2.ReleaseOrImageTagMatch{Value: releaseTag}
 	}
 
 	// RetrieveArtifactsByCDPipeline is deprecated and method is removed from code

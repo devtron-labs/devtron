@@ -20,6 +20,7 @@ import (
 	"github.com/devtron-labs/common-lib/utils"
 	argoApplication "github.com/devtron-labs/devtron/client/argocdServer/bean"
 	"github.com/devtron-labs/devtron/pkg/build/artifacts/imageTagging"
+	imageTaggingRead "github.com/devtron-labs/devtron/pkg/build/artifacts/imageTagging/read"
 	"github.com/devtron-labs/devtron/pkg/build/pipeline"
 	buildCommonBean "github.com/devtron-labs/devtron/pkg/build/pipeline/bean/common"
 	pipelineBean "github.com/devtron-labs/devtron/pkg/pipeline/bean"
@@ -62,6 +63,7 @@ type AppArtifactManagerImpl struct {
 	dockerArtifactRegistry  dockerArtifactStoreRegistry.DockerArtifactStoreRepository
 	CiPipelineRepository    pipelineConfig.CiPipelineRepository
 	ciTemplateService       pipeline.CiTemplateReadService
+	imageTaggingReadService imageTaggingRead.ImageTaggingReadService
 }
 
 func NewAppArtifactManagerImpl(
@@ -75,7 +77,8 @@ func NewAppArtifactManagerImpl(
 	cdPipelineConfigService CdPipelineConfigService,
 	dockerArtifactRegistry dockerArtifactStoreRegistry.DockerArtifactStoreRepository,
 	CiPipelineRepository pipelineConfig.CiPipelineRepository,
-	ciTemplateService pipeline.CiTemplateReadService) *AppArtifactManagerImpl {
+	ciTemplateService pipeline.CiTemplateReadService,
+	imageTaggingReadService imageTaggingRead.ImageTaggingReadService) *AppArtifactManagerImpl {
 	cdConfig, err := types.GetCdConfig()
 	if err != nil {
 		return nil
@@ -93,6 +96,7 @@ func NewAppArtifactManagerImpl(
 		dockerArtifactRegistry:  dockerArtifactRegistry,
 		CiPipelineRepository:    CiPipelineRepository,
 		ciTemplateService:       ciTemplateService,
+		imageTaggingReadService: imageTaggingReadService,
 	}
 }
 
@@ -651,35 +655,63 @@ func (impl *AppArtifactManagerImpl) BuildArtifactsList(listingFilterOpts *bean.A
 		}
 	}
 	//2) get artifact list limited by filterOptions
-	if listingFilterOpts.ParentStageType == bean.CI_WORKFLOW_TYPE || listingFilterOpts.ParentStageType == bean.WEBHOOK_WORKFLOW_TYPE {
-		ciArtifacts, totalCount, err = impl.BuildArtifactsForCIParentV2(listingFilterOpts)
-		if err != nil {
-			impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
-			return ciArtifacts, 0, "", totalCount, err
+	fetchArtifacts := func() ([]*bean2.CiArtifactBean, int, error) {
+		if listingFilterOpts.ParentStageType == bean.CI_WORKFLOW_TYPE || listingFilterOpts.ParentStageType == bean.WEBHOOK_WORKFLOW_TYPE {
+			return impl.BuildArtifactsForCIParentV2(listingFilterOpts)
 		}
-	} else {
 		if listingFilterOpts.ParentStageType == pipelineBean.WorkflowTypePre {
 			listingFilterOpts.PluginStage = repository.PRE_CD
 		} else if listingFilterOpts.ParentStageType == pipelineBean.WorkflowTypePost {
 			listingFilterOpts.PluginStage = repository.POST_CD
 		}
-		ciArtifacts, totalCount, err = impl.BuildArtifactsForCdStageV2(listingFilterOpts)
-		if err != nil {
-			impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
-			return ciArtifacts, 0, "", totalCount, err
-		}
+		return impl.BuildArtifactsForCdStageV2(listingFilterOpts)
+	}
+	ciArtifacts, totalCount, err = fetchArtifacts()
+	if err != nil {
+		impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
+		return ciArtifacts, 0, "", totalCount, err
 	}
 
 	//if no artifact deployed skip adding currentRunningArtifactBean in ciArtifacts arr
 	if currentRunningArtifactBean != nil {
-		searchString := listingFilterOpts.SearchString[1 : len(listingFilterOpts.SearchString)-1]
-		if strings.Contains(currentRunningArtifactBean.Image, searchString) {
+		runningArtifactMatches := true
+		if listingFilterOpts.ReleaseOrImageTagMatch != nil {
+			runningArtifactMatches, err = impl.runningArtifactMatchesReleaseOrImageTag(currentRunningArtifactBean, listingFilterOpts.AppId, listingFilterOpts.ReleaseOrImageTagMatch)
+			if err != nil {
+				impl.logger.Errorw("error in matching currently deployed artifact against release/image tag", "artifactId", currentRunningArtifactBean.Id, "err", err)
+				return ciArtifacts, currentRunningArtifactId, currentRunningWorkflowStatus, totalCount, err
+			}
+		} else {
+			searchString := listingFilterOpts.SearchString[1 : len(listingFilterOpts.SearchString)-1]
+			runningArtifactMatches = strings.Contains(currentRunningArtifactBean.Image, searchString)
+		}
+		if runningArtifactMatches {
 			ciArtifacts = append(ciArtifacts, currentRunningArtifactBean)
 			totalCount += 1
 		}
 	}
 
 	return ciArtifacts, currentRunningArtifactId, currentRunningWorkflowStatus, totalCount, nil
+}
+
+// runningArtifactMatchesReleaseOrImageTag checks the currently-deployed artifact against
+// a release/image tag match (see bean.ReleaseOrImageTagMatch). This artifact is appended
+// to the result outside the main SQL query (see BuildArtifactsList above), so it needs
+// its own match check here rather than relying on the query's WHERE clause. Matches if
+// either the release tag or the image tag case-insensitively contains match.Value.
+func (impl *AppArtifactManagerImpl) runningArtifactMatchesReleaseOrImageTag(artifact *bean2.CiArtifactBean, appId int, match *bean.ReleaseOrImageTagMatch) (bool, error) {
+	hasReleaseTag, err := impl.imageTaggingReadService.ArtifactHasActiveReleaseTag(artifact.Id, appId, match.Value)
+	if err != nil {
+		return false, err
+	}
+	if hasReleaseTag {
+		return true, nil
+	}
+	imageTag := artifact.Image
+	if idx := strings.LastIndex(imageTag, ":"); idx != -1 {
+		imageTag = imageTag[idx+1:]
+	}
+	return strings.Contains(strings.ToLower(imageTag), strings.ToLower(match.Value)), nil
 }
 
 func (impl *AppArtifactManagerImpl) BuildArtifactsForCdStageV2(listingFilterOpts *bean.ArtifactsListFilterOptions) ([]*bean2.CiArtifactBean, int, error) {

@@ -822,6 +822,14 @@ func (impl CiArtifactRepositoryImpl) FindArtifactByListFilter(listingFilterOptio
 	totalCount := 0
 	finalQuery, queryParams := BuildQueryForArtifactsForCdStage(*listingFilterOptions)
 	_, err := impl.dbConnection.Query(&ciArtifactsResp, finalQuery, queryParams...)
+	// err != nil && err != pg.ErrNoRows must be checked first and returned - a real DB
+	// error (e.g. a timeout) also leaves ciArtifactsResp empty, so checking
+	// len(ciArtifactsResp) == 0 before this would swallow it as if it were simply "no
+	// matching artifacts", surfacing as a confusing empty result to the caller instead
+	// of a failure.
+	if err != nil && err != pg.ErrNoRows {
+		return ciArtifacts, totalCount, err
+	}
 	if err == pg.ErrNoRows || len(ciArtifactsResp) == 0 {
 		return ciArtifacts, totalCount, nil
 	}

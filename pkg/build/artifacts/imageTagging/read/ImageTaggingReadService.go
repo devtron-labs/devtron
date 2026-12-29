@@ -18,6 +18,7 @@ package read
 
 import (
 	"errors"
+
 	"github.com/caarlos0/env"
 	repository "github.com/devtron-labs/devtron/internal/sql/repository/imageTagging"
 	"github.com/go-pg/pg"
@@ -31,6 +32,9 @@ type ImageTaggingReadService interface {
 	GetTagNamesByArtifactId(artifactId int) ([]string, error)
 	// GetUniqueTagsByAppId gets all the unique tag names for the given appId
 	GetUniqueTagsByAppId(appId int) ([]string, error)
+	// ArtifactHasActiveReleaseTag reports whether this specific artifact carries a
+	// non-deleted release tag whose name case-insensitively contains value.
+	ArtifactHasActiveReleaseTag(artifactId int, appId int, value string) (bool, error)
 }
 
 type ImageTaggingReadServiceImpl struct {
@@ -83,4 +87,13 @@ func (impl *ImageTaggingReadServiceImpl) GetUniqueTagsByAppId(appId int) ([]stri
 		uniqueTags[i] = tag.TagName
 	}
 	return uniqueTags, nil
+}
+
+func (impl *ImageTaggingReadServiceImpl) ArtifactHasActiveReleaseTag(artifactId int, appId int, value string) (bool, error) {
+	has, err := impl.imageTaggingRepo.ArtifactHasActiveTag(artifactId, appId, value)
+	if err != nil {
+		impl.logger.Errorw("error in checking artifact for an active release tag", "err", err, "artifactId", artifactId, "appId", appId, "value", value)
+		return false, err
+	}
+	return has, nil
 }

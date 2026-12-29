@@ -12,6 +12,34 @@ type ImageTaggingReadService struct {
 	mock.Mock
 }
 
+// ArtifactHasActiveReleaseTag provides a mock function with given fields: artifactId, appId, tagName
+func (_m *ImageTaggingReadService) ArtifactHasActiveReleaseTag(artifactId int, appId int, tagName string) (bool, error) {
+	ret := _m.Called(artifactId, appId, tagName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ArtifactHasActiveReleaseTag")
+	}
+
+	var r0 bool
+	var r1 error
+	if rf, ok := ret.Get(0).(func(int, int, string) (bool, error)); ok {
+		return rf(artifactId, appId, tagName)
+	}
+	if rf, ok := ret.Get(0).(func(int, int, string) bool); ok {
+		r0 = rf(artifactId, appId, tagName)
+	} else {
+		r0 = ret.Get(0).(bool)
+	}
+
+	if rf, ok := ret.Get(1).(func(int, int, string) error); ok {
+		r1 = rf(artifactId, appId, tagName)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // GetImageTaggingServiceConfig provides a mock function with given fields:
 func (_m *ImageTaggingReadService) GetImageTaggingServiceConfig() *read.ImageTaggingServiceConfig {
 	ret := _m.Called()
