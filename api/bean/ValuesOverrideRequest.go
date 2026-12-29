@@ -155,4 +155,11 @@ type ArtifactsListFilterOptions struct {
 type ReleaseOrImageTagMatch struct {
 	IsReleaseTag bool
 	Value        string
+	// OriginalValue is the raw, pre-lowercasing user input, set only when IsReleaseTag
+	// is true. A release tag is resolved at the app level, so it can name an artifact
+	// this specific pipeline's workflow never produces, in which case the query
+	// correctly returns zero rows even though the tag genuinely exists. The caller
+	// retries once with this value as an image-tag match, in case this pipeline has
+	// its own artifact literally tagged with the same string.
+	OriginalValue string
 }

@@ -107,7 +107,7 @@ func (impl *ImageTaggingReadServiceImpl) ResolveReleaseOrImageTagMatch(appId int
 		return nil, err
 	}
 	if exists {
-		return &bean.ReleaseOrImageTagMatch{IsReleaseTag: true, Value: normalizedValue}, nil
+		return &bean.ReleaseOrImageTagMatch{IsReleaseTag: true, Value: normalizedValue, OriginalValue: value}, nil
 	}
 	// image tags are matched as typed - case-sensitive, consistent with the existing
 	// `search` param behaviour on this same endpoint.

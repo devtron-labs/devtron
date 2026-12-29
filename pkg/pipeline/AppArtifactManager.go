@@ -655,21 +655,35 @@ func (impl *AppArtifactManagerImpl) BuildArtifactsList(listingFilterOpts *bean.A
 		}
 	}
 	//2) get artifact list limited by filterOptions
-	if listingFilterOpts.ParentStageType == bean.CI_WORKFLOW_TYPE || listingFilterOpts.ParentStageType == bean.WEBHOOK_WORKFLOW_TYPE {
-		ciArtifacts, totalCount, err = impl.BuildArtifactsForCIParentV2(listingFilterOpts)
-		if err != nil {
-			impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
-			return ciArtifacts, 0, "", totalCount, err
+	fetchArtifacts := func() ([]*bean2.CiArtifactBean, int, error) {
+		if listingFilterOpts.ParentStageType == bean.CI_WORKFLOW_TYPE || listingFilterOpts.ParentStageType == bean.WEBHOOK_WORKFLOW_TYPE {
+			return impl.BuildArtifactsForCIParentV2(listingFilterOpts)
 		}
-	} else {
 		if listingFilterOpts.ParentStageType == pipelineBean.WorkflowTypePre {
 			listingFilterOpts.PluginStage = repository.PRE_CD
 		} else if listingFilterOpts.ParentStageType == pipelineBean.WorkflowTypePost {
 			listingFilterOpts.PluginStage = repository.POST_CD
 		}
-		ciArtifacts, totalCount, err = impl.BuildArtifactsForCdStageV2(listingFilterOpts)
+		return impl.BuildArtifactsForCdStageV2(listingFilterOpts)
+	}
+	ciArtifacts, totalCount, err = fetchArtifacts()
+	if err != nil {
+		impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
+		return ciArtifacts, 0, "", totalCount, err
+	}
+	if listingFilterOpts.ReleaseOrImageTagMatch != nil && listingFilterOpts.ReleaseOrImageTagMatch.IsReleaseTag && totalCount == 0 {
+		// The release tag is resolved at the app level, so it can name an artifact this
+		// pipeline's own workflow never produces (e.g. a different CI workflow in the
+		// same app). Retry once as an image-tag match on the original input, in case
+		// this pipeline has its own artifact literally tagged the same string, instead
+		// of returning empty just because the release tag itself is unreachable here.
+		listingFilterOpts.ReleaseOrImageTagMatch = &bean.ReleaseOrImageTagMatch{
+			IsReleaseTag: false,
+			Value:        listingFilterOpts.ReleaseOrImageTagMatch.OriginalValue,
+		}
+		ciArtifacts, totalCount, err = fetchArtifacts()
 		if err != nil {
-			impl.logger.Errorw("error in getting ci artifacts for ci/webhook type parent", "pipelineId", listingFilterOpts.PipelineId, "parentPipelineId", listingFilterOpts.ParentId, "parentStageType", listingFilterOpts.ParentStageType, "currentStageType", listingFilterOpts.StageType)
+			impl.logger.Errorw("error in getting ci artifacts (image-tag fallback retry)", "pipelineId", listingFilterOpts.PipelineId, "err", err)
 			return ciArtifacts, 0, "", totalCount, err
 		}
 	}
