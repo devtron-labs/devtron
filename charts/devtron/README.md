@@ -63,6 +63,17 @@ For more details about configuration see the [helm chart configuration](#configu
 
 > Note: There is no option to upgrade to beta on stack manager UI as of now and you may always see upgrade available for latest stable version using which you'll be moved to latest stable version available.
 
+### Manage workflow namespaces outside Helm
+
+By default, the chart creates `devtron-ci`, `devtron-demo`, `devtron-cd` and, for non-Enterprise installs, `argo` as Helm pre-install hooks. To manage these namespaces and their labels in GitOps, create the applicable namespaces before installing Devtron and set this in the chart values:
+
+```yaml
+global:
+  createWorkflowNamespaces: false
+```
+
+For an existing installation, remove the old `helm.sh/hook` annotation from the workflow namespaces before Argo CD syncs them as regular resources. The `devtroncd` release namespace is managed separately.
+
 ### Access Devtron dashboard
 
 Devtron dashboard in now available at the `BASE_URL/dashboard`, where `BASE_URL` is same as provided in `values.yaml` in case of installation via Helm chart.

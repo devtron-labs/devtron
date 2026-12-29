@@ -1,4 +1,6 @@
 global:
+  # Create the workflow namespaces as pre-install hooks. Disable to manage them separately.
+  createWorkflowNamespaces: true
   podSecurityContext:
     fsGroup: 1000
     runAsGroup: 1000
